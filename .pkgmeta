@@ -1,0 +1,8 @@
+package-as: FarmPlanner
+
+ignore:
+  - .vscode
+  - docs
+  - tools
+  - README.md
+  - .gitignore

@@ -1,0 +1,96 @@
+local ADDON, FP = ...
+
+SLASH_FARMPLANNER1 = "/farmplanner"
+SLASH_FARMPLANNER2 = "/farm"
+SLASH_FARMPLANNER3 = "/fp"
+
+SlashCmdList["FARMPLANNER"] = function(msg)
+  msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+  if msg == "clear" then
+    FP.Map.Clear()
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r map marks and waypoint cleared.")
+  elseif msg == "debug" then
+    local say = function(s) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. s) end
+    local loaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("LootInsight")
+    say("LootInsight loaded: " .. tostring(loaded) .. ", data available: " .. tostring(FP.Data.IsAvailable()))
+    local ok, zones = pcall(FP.Data.GetZones)
+    say("zones: " .. (ok and #zones or ("error: " .. tostring(zones))))
+    say("vendor data: " .. tostring(FP.VendorData ~= nil) .. ", gather data: " .. tostring(FP.GatherData ~= nil)
+      .. ", drop data: " .. tostring(FP.DropData ~= nil))
+  elseif msg == "where" then
+    local m, x, y = FP.Vendors.PlayerPosition()
+    if not m then
+      DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r position unknown here.")
+    else
+      local n = 0
+      for _, pts in pairs(FP.Data.GetSpawns(m)) do n = n + #pts end
+      DEFAULT_CHAT_FRAME:AddMessage(string.format("|cff33ff99FarmPlanner:|r map %d (%s) at %.1f, %.1f; %d known spawn points on this map.",
+        m, FP.Data.ZoneName(m) or "?", x * 100, y * 100, n))
+    end
+  elseif msg == "hud" then
+    FP.Session.ToggleHUD()
+  elseif msg == "stop" then
+    if not FP.Session.Stop() then DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r no active session.") end
+  elseif msg == "history" then
+    FP.Session.PrintHistory(5)
+  else
+    FP.UI.Toggle()
+  end
+end
+
+local watcher = CreateFrame("Frame")
+watcher:RegisterEvent("PLAYER_TARGET_CHANGED")
+watcher:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+watcher:SetScript("OnEvent", function(_, event)
+  FP.Data.Record(event == "PLAYER_TARGET_CHANGED" and "target" or "mouseover")
+end)
+
+local loader = CreateFrame("Frame")
+loader:RegisterEvent("ADDON_LOADED")
+loader:SetScript("OnEvent", function(self, _, name)
+  if name ~= ADDON then return end
+  _G.FarmPlannerDB = _G.FarmPlannerDB or {}
+  self:UnregisterEvent("ADDON_LOADED")
+
+  -- Build the big lookup tables in small slices shortly after login, so the first /farm is instant.
+  if C_Timer and C_Timer.After then
+    C_Timer.After(10, function()
+      FP.Jobs.Run(function()
+        FP.Data.Warm()
+        FP.Jobs.Yield()
+        FP.Data.GetZones()
+        FP.Jobs.Yield()
+        for _, z in ipairs(FP.Data.GetZones()) do
+          FP.Data.GetSpawns(z.id)
+          FP.Jobs.Yield()
+        end
+        FP.Data.GetAllItems()
+      end)
+    end)
+  end
+
+  -- A LibDBIcon button is what One For All collects into its minimap list.
+  local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
+  local icon = LibStub and LibStub("LibDBIcon-1.0", true)
+  if ldb and icon then
+    local obj = ldb:NewDataObject("FarmPlanner", {
+      type = "launcher",
+      text = "FarmPlanner",
+      icon = "Interface\\Icons\\INV_Misc_Map_01",
+      OnClick = function(_, button)
+        if button == "RightButton" then
+          FP.Map.Clear()
+        else
+          FP.UI.Toggle()
+        end
+      end,
+      OnTooltipShow = function(tt)
+        tt:AddLine("FarmPlanner")
+        tt:AddLine("Left-click: open", 1, 1, 1)
+        tt:AddLine("Right-click: clear map marks", 1, 1, 1)
+      end,
+    })
+    _G.FarmPlannerDB.minimap = _G.FarmPlannerDB.minimap or {}
+    icon:Register("FarmPlanner", obj, _G.FarmPlannerDB.minimap)
+  end
+end)

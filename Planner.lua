@@ -1,0 +1,385 @@
+local ADDON, FP = ...
+
+local Planner = {}
+FP.Planner = Planner
+
+local Data = FP.Data
+
+-- World map zones are roughly 3:2, so distances are measured with x stretched by this factor.
+local ASPECT = 1.5
+local MAX_AREAS = 3
+local MIN_ALT_SCORE = 0.3
+local TRUSTED_KILLS = 5
+local MAX_VENDORS = 3
+local MAX_DROP_ZONES = 3
+local MAX_GATHER_ZONES = 3
+
+Planner.RADII = {
+  { key = "S", value = 0.04 },
+  { key = "M", value = 0.06 },
+  { key = "L", value = 0.09 },
+}
+
+local function cellKey(cx, cy) return cx * 4096 + cy end
+
+local function buildGrid(points, cell)
+  local grid = {}
+  for _, p in ipairs(points) do
+    p.cx, p.cy = math.floor(p.sx / cell), math.floor(p.sy / cell)
+    local k = cellKey(p.cx, p.cy)
+    local bucket = grid[k]
+    if not bucket then bucket = {}; grid[k] = bucket end
+    bucket[#bucket + 1] = p
+  end
+  return grid
+end
+
+-- Calls fn(point) for every alive point within `r` (scaled units) of (sx, sy).
+local function eachNear(grid, cell, sx, sy, r, fn)
+  local cx, cy = math.floor(sx / cell), math.floor(sy / cell)
+  local span = math.ceil(r / cell)
+  local r2 = r * r
+  for ix = cx - span, cx + span do
+    for iy = cy - span, cy + span do
+      local bucket = grid[cellKey(ix, iy)]
+      if bucket then
+        for i = 1, #bucket do
+          local p = bucket[i]
+          if p.alive then
+            local dx, dy = p.sx - sx, p.sy - sy
+            if dx * dx + dy * dy <= r2 then fn(p) end
+          end
+        end
+      end
+    end
+  end
+end
+
+local function sortedKeys(t)
+  local keys = {}
+  for k in pairs(t) do keys[#keys + 1] = k end
+  table.sort(keys)
+  return keys
+end
+
+local function describeArea(grid, cell, cx, cy, radius, npcInfo, mapId)
+  local members, perNpc = {}, {}
+  local score = 0
+  eachNear(grid, cell, cx, cy, radius, function(p)
+    members[#members + 1] = p
+    score = score + p.w
+    perNpc[p.npc] = (perNpc[p.npc] or 0) + 1
+  end)
+  if #members == 0 then return nil end
+
+  local npcs, trusted = {}, false
+  for npc, count in pairs(perNpc) do
+    local info = npcInfo[npc]
+    npcs[#npcs + 1] = {
+      id = npc, name = info.name, p = info.p, hits = info.hits, kills = info.kills, basis = info.basis,
+      level = info.level, lmin = info.lmin, lmax = info.lmax, ctype = info.ctype, caster = info.caster, ranged = info.ranged, elite = info.elite,
+      count = count, contrib = count * info.p, label = info.label,
+    }
+    if info.kills >= TRUSTED_KILLS then trusted = true end
+  end
+  table.sort(npcs, function(a, b)
+    if a.contrib ~= b.contrib then return a.contrib > b.contrib end
+    return a.id < b.id
+  end)
+
+  -- Navigate to an actual spawn near the centre rather than to the (possibly unwalkable) centroid.
+  local target, best = members[1], math.huge
+  for _, p in ipairs(members) do
+    local dx, dy = p.sx - cx, p.sy - cy
+    local d = dx * dx + dy * dy
+    if d < best then target, best = p, d end
+  end
+
+  return {
+    mapId = mapId,
+    x = cx / ASPECT, y = cy,
+    rx = radius / ASPECT, ry = radius,
+    tx = target.x, ty = target.y,
+    score = score,
+    spawns = #members,
+    chance = score / #members,
+    npcs = npcs,
+    trusted = trusted,
+  }
+end
+
+-- Greedy search for up to MAX_AREAS non-overlapping circles holding the largest total weight of points.
+local function cluster(points, npcInfo, radius, mapId)
+  local areas = {}
+  local cell = radius
+  local grid = buildGrid(points, cell)
+
+  for n = 1, MAX_AREAS do
+    local best, bestScore = nil, 0
+    for _, p in ipairs(points) do
+      if p.alive then
+        local s = 0
+        eachNear(grid, cell, p.sx, p.sy, radius, function(q) s = s + q.w end)
+        if s > bestScore then best, bestScore = p, s end
+      end
+      FP.Jobs.Yield()
+    end
+    if not best then break end
+    if n > 1 and bestScore < areas[1].score * MIN_ALT_SCORE then break end
+
+    local cx, cy = best.sx, best.sy
+    for _ = 1, 2 do
+      local sw, sx, sy = 0, 0, 0
+      eachNear(grid, cell, cx, cy, radius, function(q)
+        sw = sw + q.w; sx = sx + q.sx * q.w; sy = sy + q.sy * q.w
+      end)
+      if sw > 0 then cx, cy = sx / sw, sy / sw end
+    end
+
+    local area = describeArea(grid, cell, cx, cy, radius, npcInfo, mapId)
+    if not area then break end
+    areas[#areas + 1] = area
+
+    eachNear(grid, cell, cx, cy, radius * 2, function(q) q.alive = false end)
+  end
+  return areas
+end
+
+-- Finds up to MAX_AREAS non-overlapping circular areas where the most expected drops of
+-- `itemId` are packed together (sum of per-kill chances of every spawn point in the circle).
+local function findUncached(mapId, itemId, radius, filter)
+  radius = radius or Planner.RADII[2].value
+  local spawns = Data.GetSpawns(mapId)
+  local npcInfo, points = {}, {}
+
+  for _, npc in ipairs(sortedKeys(spawns)) do
+    FP.Jobs.Yield()
+    if Data.NpcDrops(npc, itemId) and Data.PassesFilter(npc, filter) then
+      local p, hits, kills, basis = Data.GetRate(npc, itemId)
+      local mob = Data.GetMobInfo(npc)
+      npcInfo[npc] = {
+        name = Data.GetNpcName(npc), p = p, hits = hits, kills = kills, basis = basis,
+        level = mob.level, lmin = mob.lmin, lmax = mob.lmax, ctype = mob.ctype, caster = mob.caster, ranged = mob.ranged, elite = mob.elite,
+      }
+      for _, pt in ipairs(spawns[npc]) do
+        points[#points + 1] = { x = pt.x, y = pt.y, sx = pt.x * ASPECT, sy = pt.y, w = p, npc = npc, alive = true }
+      end
+    end
+  end
+
+  local result = { areas = {}, points = #points, mobs = 0 }
+  for _ in pairs(npcInfo) do result.mobs = result.mobs + 1 end
+  if #points == 0 then return result end
+
+  result.areas = cluster(points, npcInfo, radius, mapId)
+  return result
+end
+
+local findCache, findVersion = {}, -1
+
+-- Results are cached until the underlying data changes (the areas are shared: copy before changing them).
+function Planner.Find(mapId, itemId, radius, filter)
+  if findVersion ~= Data.cacheVersion then findCache, findVersion = {}, Data.cacheVersion end
+  radius = radius or Planner.RADII[2].value
+  local key = mapId .. "|" .. itemId .. "|" .. radius .. "|" .. Data.FilterKey(filter)
+  local r = findCache[key]
+  if not r then
+    r = findUncached(mapId, itemId, radius, filter)
+    findCache[key] = r
+  end
+  return r
+end
+
+-- Where to gather the item in one zone (herb and ore nodes, skinnable beasts). Mob filters do not apply
+-- to nodes, so a type or style filter hides them; a level filter only affects skinned beasts.
+function Planner.FindGather(mapId, itemId, radius, filter)
+  radius = radius or Planner.RADII[2].value
+  local result = { areas = {}, points = 0, sources = 0 }
+  if not FP.Gather or (filter and (filter.type or filter.style)) then return result end
+
+  local points, info = {}, {}
+  for _, src in ipairs(FP.Gather.Sources(mapId, itemId)) do
+    if src.kind == "skin" then
+      local mob = Data.GetMobInfo(src.npc)
+      if Data.PassesFilter(src.npc, filter and { minLevel = filter.minLevel, maxLevel = filter.maxLevel, noElite = filter.noElite, skipUnknown = filter.skipUnknown }) then
+        info[src.key] = { name = src.name, p = src.w, hits = 0, kills = 0, level = mob.level, lmin = mob.lmin, lmax = mob.lmax,
+          elite = mob.elite, label = "skin" }
+      end
+    else
+      info[src.key] = { name = src.name, p = src.w, hits = 0, kills = 0, label = src.kind }
+    end
+    if info[src.key] then
+      for _, pt in ipairs(src.pins) do
+        points[#points + 1] = { x = pt.x, y = pt.y, sx = pt.x * ASPECT, sy = pt.y, w = src.w, npc = src.key, alive = true }
+      end
+    end
+  end
+  result.points = #points
+  for _ in pairs(info) do result.sources = result.sources + 1 end
+  if #points == 0 then return result end
+
+  result.areas = cluster(points, info, radius, mapId)
+  for _, a in ipairs(result.areas) do a.kind = "gather" end
+  return result
+end
+
+local function copyArea(a)
+  local c = {}
+  for k, v in pairs(a) do c[k] = v end
+  return c
+end
+
+local function vendorAreas(itemId)
+  local areas = {}
+  local vendors = FP.Vendors and FP.Vendors.Nearest(itemId, MAX_VENDORS) or {}
+  for _, r in ipairs(vendors) do
+    local p = r.pin
+    areas[#areas + 1] = {
+      kind = "vendor", mapId = p.m, x = p.x, y = p.y, rx = 0.015, ry = 0.022, tx = p.x, ty = p.y,
+      vendor = r.npc, distance = r.distance, label = r.npc.name,
+    }
+  end
+  return areas
+end
+
+-- Everywhere the item can be had: the nearest vendors that sell it plus the best drop area and the best
+-- gathering area of the strongest zones. Every entry is an area with its own mapId, kind and label.
+-- Long loops yield, so run it through Planner.FindAnywhereAsync to keep the game responsive.
+function Planner.FindAnywhere(itemId, radius, filter)
+  local J = FP.Jobs
+  local areas = vendorAreas(itemId)
+  local nVendors = #areas
+
+  local drops = {}
+  for _, z in ipairs(Data.GetZones()) do
+    local top = Planner.Find(z.id, itemId, radius, filter).areas[1]
+    if top then
+      local a = copyArea(top)
+      a.kind, a.zoneName = "drop", z.name
+      a.label = string.format(a.chance < 0.1 and "%s %.1f%%" or "%s %.0f%%", z.name, a.chance * 100)
+      a.btn = "D: " .. a.label
+      drops[#drops + 1] = a
+    end
+    J.Yield()
+  end
+  table.sort(drops, function(a, b)
+    if a.chance ~= b.chance then return a.chance > b.chance end
+    return a.mapId < b.mapId
+  end)
+  for i = 1, math.min(#drops, MAX_DROP_ZONES) do areas[#areas + 1] = drops[i] end
+
+  local gather = {}
+  if FP.Gather then
+    for _, m in ipairs(FP.Gather.Maps(itemId)) do
+      local a = Planner.FindGather(m, itemId, radius, filter).areas[1]
+      if a then
+        a.zoneName = Data.ZoneName(m) or ("map " .. m)
+        a.label = a.zoneName
+        a.btn = "G: " .. a.zoneName
+        gather[#gather + 1] = a
+      end
+      J.Yield()
+    end
+  end
+  table.sort(gather, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return a.mapId < b.mapId
+  end)
+  for i = 1, math.min(#gather, MAX_GATHER_ZONES) do areas[#areas + 1] = gather[i] end
+  return { areas = areas, vendors = nVendors, drops = math.min(#drops, MAX_DROP_ZONES),
+    gathers = math.min(#gather, MAX_GATHER_ZONES) }
+end
+
+-- Shows the vendors at once, then the full result when the time-sliced search is done.
+-- Returns a handle; Jobs.Cancel(handle) drops a search that is no longer wanted.
+function Planner.FindAnywhereAsync(itemId, radius, filter, onUpdate)
+  local areas = vendorAreas(itemId)
+  onUpdate({ areas = areas, vendors = #areas, drops = 0, gathers = 0, pending = true })
+  local handle
+  handle = FP.Jobs.Run(function()
+    local res = Planner.FindAnywhere(itemId, radius, filter)
+    if not handle.cancelled then onUpdate(res) end
+  end)
+  return handle
+end
+-- Everything for one zone: its best drop areas, gathering areas and the vendors that stand in it.
+function Planner.FindInZone(mapId, itemId, radius, filter)
+  local drops = Planner.Find(mapId, itemId, radius, filter)
+  local gather = Planner.FindGather(mapId, itemId, radius, filter)
+  local areas = {}
+  for i, top in ipairs(drops.areas) do
+    local a = copyArea(top)
+    a.kind, a.btn = "drop", string.format(a.chance < 0.1 and "Drop #%d %.1f%%" or "Drop #%d %.0f%%", i, a.chance * 100)
+    areas[#areas + 1] = a
+  end
+  for i, a in ipairs(gather.areas) do
+    a.btn = "Gather #" .. i
+    areas[#areas + 1] = a
+  end
+  local nv = 0
+  for _, r in ipairs(FP.Vendors and FP.Vendors.Nearest(itemId) or {}) do
+    if r.pin.m == mapId and nv < 2 then
+      nv = nv + 1
+      local p = r.pin
+      areas[#areas + 1] = {
+        kind = "vendor", mapId = p.m, x = p.x, y = p.y, rx = 0.015, ry = 0.022, tx = p.x, ty = p.y,
+        vendor = r.npc, distance = r.distance, label = r.npc.name,
+      }
+    end
+  end
+  return { areas = areas, vendors = nv, drops = #drops.areas, gathers = #gather.areas }
+end
+
+-- Level span of the mobs that make up most of an area's drops: lo, hi (nil when no levels are known).
+function Planner.LevelRange(area)
+  local top = area.npcs[1] and area.npcs[1].contrib or 0
+  local lo, hi
+  for _, n in ipairs(area.npcs) do
+    if n.contrib >= top * 0.25 then
+      local a, b = n.lmin or n.level, n.lmax or n.level
+      if a then
+        lo = lo and math.min(lo, a) or a
+        hi = hi and math.max(hi, b) or b
+      end
+    end
+  end
+  return lo, hi
+end
+
+local suggestCache = {}
+
+-- The zone with the best drop chance for the item, ignoring mob filters:
+-- { zone, area, lo, hi } or nil when no mob with known spawns drops it.
+function Planner.Suggest(itemId, radius)
+  radius = radius or Planner.RADII[2].value
+  local key = itemId .. "#" .. radius
+  if suggestCache[key] ~= nil then return suggestCache[key] or nil end
+  local best
+  for _, z in ipairs(Data.GetZones()) do
+    local a = Planner.Find(z.id, itemId, radius).areas[1]
+    if a and (not best or a.chance > best.area.chance) then best = { zone = z, area = a } end
+    FP.Jobs.Yield()
+  end
+  if best then best.lo, best.hi = Planner.LevelRange(best.area) end
+  suggestCache[key] = best or false
+  return best
+end
+
+-- The cached suggestion: a table, false (nothing found) or nil (not computed yet).
+function Planner.SuggestCached(itemId, radius)
+  radius = radius or Planner.RADII[2].value
+  return suggestCache[itemId .. "#" .. radius]
+end
+
+function Planner.SuggestAsync(itemId, radius, onDone)
+  local handle
+  handle = FP.Jobs.Run(function()
+    Planner.Suggest(itemId, radius)
+    if not handle.cancelled then onDone() end
+  end)
+  return handle
+end
+
+function Planner.ResetSuggestions()
+  suggestCache = {}
+end

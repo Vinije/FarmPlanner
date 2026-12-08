@@ -1,0 +1,25 @@
+## Interface: 16001
+## Title: FarmPlanner
+## Notes: Pick a zone and an item, see where it is most likely to drop, mark the area on the map and navigate there.
+## Author: vacla
+## Version: 0.1.0
+## OptionalDeps: LootInsight, TomTom, OneForAll, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
+## SavedVariables: FarmPlannerDB
+## IconTexture: Interface\Icons\INV_Misc_Map_01
+
+embeds.xml
+Jobs.lua
+Data\MobLevels.lua
+Data\VendorData.lua
+Data\GatherData.lua
+Data\DropData.lua
+Data\ItemNames.lua
+Data.lua
+Vendors.lua
+Gather.lua
+Planner.lua
+MapArt.lua
+Map.lua
+Session.lua
+UI.lua
+Core.lua

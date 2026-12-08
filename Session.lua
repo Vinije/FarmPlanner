@@ -1,0 +1,405 @@
+local ADDON, FP = ...
+
+local S = {}
+FP.Session = S
+
+local MAX_HISTORY = 100
+local ARRIVAL_POLL = 0.5
+
+-- state: nil (nothing), "pending" (walking to the area), "running", "paused"
+local cur
+local lastXP, lastXPMax = 0, 0
+
+local function now() return GetTime() end
+
+local function secret(v)
+  return issecretvalue and issecretvalue(v)
+end
+
+local function db()
+  _G.FarmPlannerDB = _G.FarmPlannerDB or {}
+  return _G.FarmPlannerDB
+end
+
+-- ---------------------------------------------------------------------------
+-- Parsing chat messages with the client's own (localised) format strings.
+-- ---------------------------------------------------------------------------
+local function toPattern(fmt)
+  fmt = fmt:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
+  fmt = fmt:gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)")
+  return "^" .. fmt .. "$"
+end
+
+local lootPatterns
+local function buildPatterns()
+  lootPatterns = {}
+  local function add(name, hasCount)
+    local fmt = _G[name]
+    if type(fmt) == "string" then lootPatterns[#lootPatterns + 1] = { toPattern(fmt), hasCount } end
+  end
+  add("LOOT_ITEM_SELF_MULTIPLE", true)
+  add("LOOT_ITEM_PUSHED_SELF_MULTIPLE", true)
+  add("LOOT_ITEM_SELF", false)
+  add("LOOT_ITEM_PUSHED_SELF", false)
+end
+
+-- Returns itemId, count for a message about the player's own loot, else nil.
+function S.ParseLoot(msg)
+  if type(msg) ~= "string" or secret(msg) then return nil end
+  if not lootPatterns then buildPatterns() end
+  for _, p in ipairs(lootPatterns) do
+    local link, count = msg:match(p[1])
+    if link then
+      local id = tonumber(link:match("item:(%d+)"))
+      if id then return id, p[2] and tonumber(count) or 1 end
+    end
+  end
+  return nil
+end
+
+-- Copper in a "You loot 1 Gold 2 Silver" style message.
+function S.ParseMoney(msg)
+  if type(msg) ~= "string" or secret(msg) then return 0 end
+  local total = 0
+  for name, mult in pairs({ GOLD_AMOUNT = 10000, SILVER_AMOUNT = 100, COPPER_AMOUNT = 1 }) do
+    local fmt = _G[name]
+    if type(fmt) == "string" then
+      local n = msg:match((fmt:gsub("%%d", "(%%d+)")))
+      if n then total = total + tonumber(n) * mult end
+    end
+  end
+  return total
+end
+
+function S.SellPrice(itemId)
+  if C_Item and C_Item.GetItemInfo then
+    local ok, _, _, _, _, _, _, _, _, _, _, sell = pcall(C_Item.GetItemInfo, itemId)
+    if ok and type(sell) == "number" then return sell end
+  end
+  local meta = _G.LootTooltipRetailItemMeta and _G.LootTooltipRetailItemMeta[itemId]
+  if type(meta) == "table" and tonumber(meta.sell) then return tonumber(meta.sell) end
+  return 0
+end
+
+-- ---------------------------------------------------------------------------
+-- Session lifecycle
+-- ---------------------------------------------------------------------------
+local function newStats()
+  return { xp = 0, money = 0, itemValue = 0, items = 0, target = 0, loot = {} }
+end
+
+-- Called when the player starts navigating to a farming area; the timer starts on arrival.
+function S.Prepare(area, itemId, itemName)
+  if cur and cur.state == "running" then S.Stop(true) end
+  cur = {
+    state = "pending", area = area, itemId = itemId, itemName = itemName, mapId = area.mapId,
+    stats = newStats(), elapsed = 0, startedAt = nil,
+  }
+  S.ShowHUD(true)
+  S.StartArrivalWatch()
+end
+
+function S.Start()
+  if not cur or cur.state ~= "pending" then return end
+  cur.state, cur.startedAt = "running", now()
+  cur.wallStart = time and time() or 0
+  S.StopArrivalWatch()
+  if UnitXP then lastXP, lastXPMax = UnitXP("player"), UnitXPMax("player") end
+end
+
+function S.Elapsed()
+  if not cur then return 0 end
+  local e = cur.elapsed
+  if cur.state == "running" then e = e + (now() - cur.startedAt) end
+  return e
+end
+
+function S.Pause()
+  if cur and cur.state == "running" then
+    cur.elapsed = S.Elapsed()
+    cur.state = "paused"
+  end
+end
+
+function S.Resume()
+  if cur and cur.state == "paused" then
+    cur.state, cur.startedAt = "running", now()
+    if UnitXP then lastXP, lastXPMax = UnitXP("player"), UnitXPMax("player") end
+  end
+end
+
+function S.State()
+  return cur and cur.state or nil
+end
+
+function S.Snapshot()
+  if not cur then return nil end
+  local secs = S.Elapsed()
+  local st = cur.stats
+  local gold = st.money + st.itemValue
+  local hours = secs / 3600
+  return {
+    state = cur.state, itemName = cur.itemName, itemId = cur.itemId, mapId = cur.mapId, secs = secs,
+    xp = st.xp, money = st.money, itemValue = st.itemValue, gold = gold, items = st.items, target = st.target,
+    xpPerHour = hours > 0 and st.xp / hours or 0,
+    goldPerHour = hours > 0 and gold / hours or 0,
+    targetPerHour = hours > 0 and st.target / hours or 0,
+  }
+end
+
+-- Ends the session, stores it in the history and returns the final numbers.
+function S.Stop(silent)
+  if not cur then return nil end
+  local snap = S.Snapshot()
+  local wasStarted = cur.startedAt ~= nil or cur.elapsed > 0
+  S.StopArrivalWatch()
+  cur = nil
+  if wasStarted and snap.secs > 0 then
+    local d = db()
+    d.sessions = d.sessions or {}
+    d.sessions[#d.sessions + 1] = {
+      at = time and time() or 0, secs = math.floor(snap.secs), xp = snap.xp, money = snap.money,
+      itemValue = snap.itemValue, items = snap.items, target = snap.target,
+      itemId = snap.itemId, itemName = snap.itemName, mapId = snap.mapId,
+    }
+    while #d.sessions > MAX_HISTORY do table.remove(d.sessions, 1) end
+    if not silent then S.PrintSummary(snap) end
+  end
+  S.RefreshHUD()
+  return snap
+end
+
+-- ---------------------------------------------------------------------------
+-- Collecting data
+-- ---------------------------------------------------------------------------
+function S.OnLoot(msg)
+  if not cur or cur.state ~= "running" then return end
+  local id, count = S.ParseLoot(msg)
+  if not id then return end
+  local st = cur.stats
+  st.items = st.items + count
+  st.loot[id] = (st.loot[id] or 0) + count
+  st.itemValue = st.itemValue + S.SellPrice(id) * count
+  if id == cur.itemId then st.target = st.target + count end
+end
+
+function S.OnMoney(msg)
+  if not cur or cur.state ~= "running" then return end
+  cur.stats.money = cur.stats.money + S.ParseMoney(msg)
+end
+
+-- Experience is the change of the XP bar; a level-up wraps the bar around.
+function S.OnXP(xp, xpMax)
+  if not xp or not xpMax or secret(xp) or secret(xpMax) then return end
+  if cur and cur.state == "running" then
+    local gained = xp - lastXP
+    if gained < 0 then gained = (lastXPMax - lastXP) + xp end
+    if gained > 0 then cur.stats.xp = cur.stats.xp + gained end
+  end
+  lastXP, lastXPMax = xp, xpMax
+end
+
+-- ---------------------------------------------------------------------------
+-- Arrival detection
+-- ---------------------------------------------------------------------------
+function S.HasArrived(area)
+  if not FP.Vendors then return false end
+  local m, x, y = FP.Vendors.PlayerPosition()
+  if not m or m ~= area.mapId then return false end
+  local dx, dy = (x - area.x) / area.rx, (y - area.y) / area.ry
+  return dx * dx + dy * dy <= 1
+end
+
+local ticker
+function S.StartArrivalWatch()
+  S.StopArrivalWatch()
+  if not (C_Timer and C_Timer.NewTicker) then return end
+  ticker = C_Timer.NewTicker(ARRIVAL_POLL, function()
+    if cur and cur.state == "pending" and S.HasArrived(cur.area) then
+      S.Start()
+      S.Announce("arrived, timer started.")
+    end
+  end)
+end
+
+function S.StopArrivalWatch()
+  if ticker then ticker:Cancel(); ticker = nil end
+end
+
+-- ---------------------------------------------------------------------------
+-- Text helpers
+-- ---------------------------------------------------------------------------
+function S.FormatMoney(copper)
+  copper = math.floor((copper or 0) + 0.5)
+  local neg = copper < 0
+  if neg then copper = -copper end
+  local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+  local out = string.format("|cffffd700%dg|r |cffc7c7cf%02ds|r |cffeda55f%02dc|r", g, s, c)
+  return neg and ("-" .. out) or out
+end
+
+function S.FormatTime(secs)
+  secs = math.floor(secs or 0)
+  local h, m, s = math.floor(secs / 3600), math.floor(secs / 60) % 60, secs % 60
+  if h > 0 then return string.format("%d:%02d:%02d", h, m, s) end
+  return string.format("%02d:%02d", m, s)
+end
+
+local function chat(msg)
+  DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. msg)
+end
+
+function S.Announce(msg) chat(msg) end
+
+function S.PrintSummary(s)
+  chat(string.format("session over: %s, %s xp, %s (loot %s + items %s), %d items (%d x %s).",
+    S.FormatTime(s.secs), BreakUpLargeNumbers and BreakUpLargeNumbers(s.xp) or s.xp,
+    S.FormatMoney(s.gold), S.FormatMoney(s.money), S.FormatMoney(s.itemValue), s.items, s.target, s.itemName or "target"))
+end
+
+function S.PrintHistory(n)
+  local h = db().sessions or {}
+  if #h == 0 then chat("no sessions recorded yet.") return end
+  for i = math.max(1, #h - (n or 5) + 1), #h do
+    local s = h[i]
+    chat(string.format("%s - %s: %s, %d xp, %s, %d x %s",
+      s.at and s.at > 0 and date("%Y-%m-%d %H:%M", s.at) or "?", s.itemName or "?", S.FormatTime(s.secs), s.xp,
+      S.FormatMoney(s.money + s.itemValue), s.target or 0, s.itemName or "?"))
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- HUD
+-- ---------------------------------------------------------------------------
+local hud
+
+local function buildHUD()
+  local f = CreateFrame("Frame", "FarmPlannerHUD", UIParent, "BackdropTemplate")
+  hud = f
+  f:SetSize(250, 168)
+  f:SetFrameStrata("HIGH")
+  f:SetMovable(true)
+  f:SetClampedToScreen(true)
+  f:EnableMouse(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  f:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local p, _, rp, x, y = self:GetPoint()
+    db().hudPos = { p, rp, x, y }
+  end)
+  f:SetBackdrop({
+    bgFile = "Interface/Tooltips/UI-Tooltip-Background",
+    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  })
+  f:SetBackdropColor(0.05, 0.05, 0.05, 0.85)
+
+  local pos = db().hudPos
+  f:ClearAllPoints()
+  if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else f:SetPoint("RIGHT", UIParent, "RIGHT", -40, 80) end
+
+  f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  f.title:SetPoint("TOPLEFT", 10, -8)
+  f.title:SetPoint("TOPRIGHT", -26, -8)
+  f.title:SetJustifyH("LEFT")
+
+  f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.text:SetPoint("TOPLEFT", 10, -28)
+  f.text:SetSize(232, 100)
+  f.text:SetJustifyH("LEFT")
+  f.text:SetJustifyV("TOP")
+  f.text:SetSpacing(3)
+
+  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", 2, 2)
+  close:SetSize(22, 22)
+  close:SetScript("OnClick", function() S.ShowHUD(false) end)
+
+  local function button(text, x, onClick)
+    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    b:SetSize(72, 22)
+    b:SetPoint("BOTTOMLEFT", x, 8)
+    b:SetText(text)
+    b:SetScript("OnClick", onClick)
+    return b
+  end
+  f.primary = button("Pause", 8, function()
+    local st = S.State()
+    if st == "running" then S.Pause()
+    elseif st == "paused" then S.Resume()
+    elseif st == "pending" then S.Start() end
+    S.RefreshHUD()
+  end)
+  f.stop = button("Stop", 90, function()
+    S.Stop()
+  end)
+  f.hide = button("Hide", 172, function() S.ShowHUD(false) end)
+
+  local acc = 0
+  f:SetScript("OnUpdate", function(_, dt)
+    acc = acc + dt
+    if acc < 0.5 then return end
+    acc = 0
+    S.RefreshHUD()
+  end)
+  f:Hide()
+end
+
+function S.RefreshHUD()
+  if not hud or not hud:IsShown() then return end
+  local s = S.Snapshot()
+  if not s then
+    hud.title:SetText("FarmPlanner session")
+    hud.text:SetText("No active session.\nPick an area and press Navigate: the timer starts when you arrive.")
+    hud.primary:Hide()
+    hud.stop:Hide()
+    return
+  end
+  hud.primary:Show()
+  hud.stop:Show()
+  hud.title:SetText(s.itemName or "Farming")
+  if s.state == "pending" then
+    hud.primary:SetText("Start now")
+    hud.stop:SetText("Cancel")
+    hud.text:SetText("Heading to the farming area.\nThe timer starts when you arrive.")
+    return
+  end
+  hud.primary:SetText(s.state == "paused" and "Resume" or "Pause")
+  hud.stop:SetText("Stop")
+  hud.text:SetText(table.concat({
+    string.format("Time: |cffffffff%s|r%s", S.FormatTime(s.secs), s.state == "paused" and "  |cffff8040(paused)|r" or ""),
+    string.format("%s: |cff40ff40%d|r  (%.1f/h)", s.itemName or "Target", s.target, s.targetPerHour),
+    string.format("Items looted: |cffffffff%d|r", s.items),
+    string.format("XP: |cffffffff%d|r  (%d/h)", s.xp, s.xpPerHour),
+    string.format("Gold: %s  (%s/h)", S.FormatMoney(s.gold), S.FormatMoney(s.goldPerHour)),
+    string.format("|cff9d9d9dcoin %s + vendor value %s|r", S.FormatMoney(s.money), S.FormatMoney(s.itemValue)),
+  }, "\n"))
+end
+
+function S.ShowHUD(show)
+  if not hud then buildHUD() end
+  db().hudHidden = not show
+  if show then hud:Show() else hud:Hide() end
+  S.RefreshHUD()
+end
+
+function S.ToggleHUD()
+  if not hud then buildHUD() end
+  S.ShowHUD(not hud:IsShown())
+end
+
+-- ---------------------------------------------------------------------------
+-- Events
+-- ---------------------------------------------------------------------------
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("CHAT_MSG_LOOT")
+ev:RegisterEvent("CHAT_MSG_MONEY")
+ev:RegisterEvent("PLAYER_XP_UPDATE")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:SetScript("OnEvent", function(_, event, msg)
+  if event == "CHAT_MSG_LOOT" then S.OnLoot(msg)
+  elseif event == "CHAT_MSG_MONEY" then S.OnMoney(msg)
+  elseif UnitXP then S.OnXP(UnitXP("player"), UnitXPMax("player")) end
+end)
