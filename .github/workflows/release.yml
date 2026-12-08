@@ -1,0 +1,28 @@
+name: Package and release
+
+# Push a tag such as v0.2.0 and the addon is built and uploaded to CurseForge and GitHub Releases.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the generated data is present
+        run: |
+          for f in DropData GatherData ItemNames MobLevels VendorData; do
+            test -s "Data/$f.lua" || { echo "Data/$f.lua is missing"; exit 1; }
+          done
+
+      - name: Package
+        uses: BigWigsMods/packager@v2
