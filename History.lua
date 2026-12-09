@@ -1,0 +1,170 @@
+local ADDON, FP = ...
+
+-- A window listing the saved farming sessions: when, what, where, how long and what it gave
+-- (target drops, xp and gold, each with its per-hour rate), newest first, with totals.
+local H = {}
+FP.History = H
+
+local ROW_H = 32
+local COLS = {
+  { key = "date", title = "When", width = 96 },
+  { key = "item", title = "Item", width = 140 },
+  { key = "zone", title = "Zone", width = 110 },
+  { key = "time", title = "Time", width = 52 },
+  { key = "drops", title = "Drops", width = 84 },
+  { key = "xp", title = "XP", width = 94 },
+  { key = "gold", title = "Gold (loot + items)", width = 140 },
+}
+local frame
+
+local function sessions()
+  return (_G.FarmPlannerDB and _G.FarmPlannerDB.sessions) or {}
+end
+
+local function perHour(total, secs)
+  if not secs or secs <= 0 then return 0 end
+  return total * 3600 / secs
+end
+
+local function num(n)
+  n = math.floor((n or 0) + 0.5)
+  return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
+end
+
+local function grey(s) return "|cff9d9d9d" .. s .. "|r" end
+
+local function setCell(row, key, text)
+  row.cells[key]:SetText(text)
+end
+
+local function fillRow(row, s)
+  local S = FP.Session
+  local gold = (s.money or 0) + (s.itemValue or 0)
+  setCell(row, "date", s.at and s.at > 0 and date("%Y-%m-%d\n%H:%M", s.at) or "?")
+  setCell(row, "item", s.itemName or "?")
+  setCell(row, "zone", FP.Data.ZoneName(s.mapId) or "?")
+  setCell(row, "time", S.FormatTime(s.secs))
+  setCell(row, "drops", string.format("%s\n%s", num(s.target), grey(string.format("%.1f/h", perHour(s.target or 0, s.secs)))))
+  setCell(row, "xp", string.format("%s\n%s", num(s.xp), grey(num(perHour(s.xp or 0, s.secs)) .. "/h")))
+  setCell(row, "gold", string.format("%s\n%s", S.FormatMoney(gold), S.FormatMoney(perHour(gold, s.secs)) .. grey(" /h")))
+end
+
+local function build()
+  local f = CreateFrame("Frame", "FarmPlannerHistoryFrame", UIParent, "BackdropTemplate")
+  frame = f
+  f:SetSize(760, 470)
+  f:SetPoint("CENTER", 40, 0)
+  f:SetFrameStrata("FULLSCREEN_DIALOG")
+  f:SetFrameLevel(400)
+  f:SetToplevel(true)
+  f:SetMovable(true)
+  f:EnableMouse(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+  f:SetBackdrop({
+    bgFile = "Interface/Tooltips/UI-Tooltip-Background",
+    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 16,
+    insets = { left = 4, right = 4, top = 4, bottom = 4 },
+  })
+  f:SetBackdropColor(0.08, 0.08, 0.08, 0.97)
+  f:Hide()
+  table.insert(UISpecialFrames, "FarmPlannerHistoryFrame")
+
+  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  title:SetPoint("TOPLEFT", 16, -12)
+  title:SetText("Farming sessions")
+  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", -4, -4)
+
+  local x = 14
+  for _, c in ipairs(COLS) do
+    local h = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    h:SetPoint("TOPLEFT", x, -44)
+    h:SetText(c.title)
+    x = x + c.width
+  end
+
+  local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+  scroll:SetPoint("TOPLEFT", 10, -62)
+  scroll:SetSize(712, 336)
+  local content = CreateFrame("Frame", nil, scroll)
+  content:SetSize(712, 1)
+  scroll:SetScrollChild(content)
+  f.content, f.rows = content, {}
+
+  f.empty = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+  f.empty:SetPoint("CENTER", 0, 20)
+  f.empty:SetText("No sessions yet. Navigate to a farming area; the session is saved when you stop it.")
+
+  f.totals = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.totals:SetPoint("BOTTOMLEFT", 16, 16)
+  f.totals:SetWidth(720)
+  f.totals:SetJustifyH("LEFT")
+end
+
+local function getRow(i)
+  local row = frame.rows[i]
+  if row then return row end
+  row = CreateFrame("Frame", nil, frame.content)
+  row:SetSize(712, ROW_H)
+  row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+  row.bg = row:CreateTexture(nil, "BACKGROUND")
+  row.bg:SetAllPoints()
+  row.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.05 or 0)
+  row.cells = {}
+  local x = 4
+  for _, c in ipairs(COLS) do
+    local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fs:SetPoint("TOPLEFT", x, -3)
+    fs:SetSize(c.width - 6, ROW_H - 4)
+    fs:SetJustifyH("LEFT")
+    fs:SetJustifyV("TOP")
+    row.cells[c.key] = fs
+    x = x + c.width
+  end
+  frame.rows[i] = row
+  return row
+end
+
+function H.Refresh()
+  if not frame then return end
+  local list = sessions()
+  local S = FP.Session
+  local secs, drops, xp, gold = 0, 0, 0, 0
+  local n = #list
+  for i = 1, n do
+    local s = list[n - i + 1]
+    local row = getRow(i)
+    fillRow(row, s)
+    row:Show()
+    secs = secs + (s.secs or 0)
+    drops = drops + (s.target or 0)
+    xp = xp + (s.xp or 0)
+    gold = gold + (s.money or 0) + (s.itemValue or 0)
+  end
+  for i = n + 1, #frame.rows do frame.rows[i]:Hide() end
+  frame.content:SetHeight(math.max(n * ROW_H, 1))
+  frame.empty:SetShown(n == 0)
+  if n == 0 then
+    frame.totals:SetText("")
+  else
+    frame.totals:SetText(string.format("%d sessions, %s played: %s drops, %s xp, %s  (%s gold per hour)",
+      n, S.FormatTime(secs), num(drops), num(xp), S.FormatMoney(gold), S.FormatMoney(perHour(gold, secs))))
+  end
+end
+
+function H.Toggle()
+  if not frame then build() end
+  if frame:IsShown() then
+    frame:Hide()
+  else
+    H.Refresh()
+    frame:Show()
+  end
+end
+
+function H.IsShown()
+  return frame ~= nil and frame:IsShown()
+end

@@ -18,8 +18,13 @@ Data.lua
 Vendors.lua
 Gather.lua
 Planner.lua
+Plan.lua
+TravelData.lua
+Travel.lua
+TravelUI.lua
 MapArt.lua
 Map.lua
 Session.lua
+History.lua
 UI.lua
 Core.lua

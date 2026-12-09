@@ -159,8 +159,29 @@ local function vendorDetails(a)
   return lines
 end
 
-local function dropLines(a)
+-- Estimated yield, route and warnings for a drop or gather area.
+local function efficiencyLines(a)
   local lines = {
+    string.format("Estimated yield: |cff40ff40~%.0f per hour|r (about %.0f kills/h, %d spawns in the area)",
+      a.perHour or 0, a.killsPerHour or 0, a.spawns or 0),
+  }
+  local measured, n = Planner.Measured(state.item and state.item.id, a.mapId)
+  if measured then
+    lines[#lines + 1] = string.format("|cff40c0ffYou measured ~%.0f/h here|r (%d session%s)", measured, n, n == 1 and "" or "s")
+  end
+  if a.route and #a.route > 1 then
+    lines[#lines + 1] = string.format("Route: loop of %d stops through the spawns (shown on the world map).", #a.route)
+  end
+  for _, w in ipairs(Planner.Danger(a, UnitLevel and UnitLevel("player"))) do
+    lines[#lines + 1] = "|cffff6040Warning:|r " .. w
+  end
+  lines[#lines + 1] = ""
+  return lines
+end
+
+local function dropLines(a)
+  local lines = efficiencyLines(a)
+  local more = {
     string.format("Chance per kill in this area: |cff40ff40%s|r", colorChance(a.chance)),
     string.format("%d spawn points, about |cffffffff%.1f|r drops if each is killed once", a.spawns, a.score),
     a.trusted and "|cff9d9d9dBased on kills recorded by LootInsight.|r"
@@ -168,7 +189,8 @@ local function dropLines(a)
     "",
     "|cffffd100Mobs here:|r",
   }
-  for i = 1, math.min(#a.npcs, 6) do
+  for _, l in ipairs(more) do lines[#lines + 1] = l end
+  for i = 1, math.min(#a.npcs, 4) do
     local n = a.npcs[i]
     local tags = { levelText(n) }
     if n.elite then tags[#tags + 1] = "elite" end
@@ -185,23 +207,25 @@ local function dropLines(a)
     lines[#lines + 1] = string.format("%s x%d  %s |cff9d9d9d(%d/%d)|r\n   |cff7f9fbf%s|r",
       n.name, n.count, pct, n.hits, n.kills, table.concat(tags, ", "))
   end
-  if #a.npcs > 6 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 6) end
+  if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
   return lines
 end
 
 local function gatherLines(a)
-  local lines = {
+  local lines = efficiencyLines(a)
+  local more = {
     string.format("|cffcc66ffGathering area|r  %s", a.zoneName or areaZoneName(a)),
     string.format("%d points in this area (about %.1f expected yield)", a.spawns, a.score),
     "",
     "|cffffd100Sources here:|r",
   }
-  for i = 1, math.min(#a.npcs, 6) do
+  for _, l in ipairs(more) do lines[#lines + 1] = l end
+  for i = 1, math.min(#a.npcs, 4) do
     local n = a.npcs[i]
     local extra = n.label == "skin" and (", " .. levelText(n) .. (n.elite and ", elite" or "")) or ""
     lines[#lines + 1] = string.format("%s x%d  |cff7f9fbf(%s%s)|r", n.name, n.count, n.label or "node", extra)
   end
-  if #a.npcs > 6 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 6) end
+  if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
   lines[#lines + 1] = ""
   lines[#lines + 1] = "|cff9d9d9dNode positions come from Forever Item Finder data.|r"
   return lines
@@ -265,6 +289,14 @@ local function renderDetails()
   local hasArea = a ~= nil
   f.mapButton:SetEnabled(hasArea)
   f.goButton:SetEnabled(hasArea)
+  f.tripButton:SetEnabled(hasArea and a.kind ~= "vendor")
+  f.routeButton:SetEnabled(hasArea)
+  f.favButton:SetEnabled(state.item ~= nil)
+  f.listButton:SetEnabled(state.item ~= nil)
+  if state.item then
+    f.favButton:SetText(FP.Plan.IsFavorite(state.item.id) and "Unfavourite" or "Favourite")
+    f.listButton:SetText(FP.Plan.ListHas(state.item.id) and "Off list" or "Add to list")
+  end
 
   if not itemName then
     f.details:SetText("")
@@ -285,6 +317,10 @@ local function renderDetails()
   elseif a.kind == "gather" then lines = gatherLines(a)
   else lines = dropLines(a) end
   for _, l in ipairs(suggestionLines(a)) do lines[#lines + 1] = l end
+  if a.kind ~= "vendor" then
+    lines[#lines + 1] = ""
+    for _, l in ipairs(FP.Plan.CompareLines(state.item.id, a)) do lines[#lines + 1] = l end
+  end
   lines[#lines + 1] = ""
   if state.result.pending then
     lines[#lines + 1] = "|cff9d9d9dStill searching drops and gathering spots...|r"
@@ -296,7 +332,7 @@ local function renderDetails()
 end
 
 -- Preview: the zone map (or the map of the selected result) with every area of that map drawn on it.
-local PREVIEW_W, PREVIEW_H = 296, 226
+local PREVIEW_W, PREVIEW_H = 792, 386
 
 local function previewMarker(i)
   local art = frame.previewArt
@@ -354,7 +390,8 @@ refreshArt = function()
   if not mapId then
     f.bgArt:Hide()
     f.previewArt:Hide()
-    f.previewHint:SetText("Pick a zone, or search an item in Anywhere, to see it on the map.")
+    Map.DrawRoute(f.previewArt.map, nil, 0, 0, false)
+    f.previewHint:SetText("Search an item above, or pick a zone, to see it on the map.")
     f.previewHint:Show()
     return
   end
@@ -362,6 +399,17 @@ refreshArt = function()
   local okBg = f.bgArt:SetMap(mapId, f:GetWidth() - 8, f:GetHeight() - 8)
   if okBg then f.bgArt:Show() else f.bgArt:Hide() end
   local ok = f.previewArt:SetMap(mapId, PREVIEW_W, PREVIEW_H)
+  -- the map keeps its proportions, so shrink the border and the clip to it and centre the result
+  local art = f.previewArt
+  local w, h = ok and art.w or PREVIEW_W, ok and art.h or PREVIEW_H
+  f.preview:SetSize(w + 4, h + 4)
+  f.preview:ClearAllPoints()
+  f.preview:SetPoint("TOPLEFT", 12 + (PREVIEW_W - w) / 2, -92)
+  art.clip:SetSize(w, h)
+  if ok then
+    art.map:ClearAllPoints()
+    art.map:SetPoint("TOPLEFT", art.clip, "TOPLEFT", 0, 0)
+  end
   f.previewHint:SetShown(not ok)
   if not ok then f.previewHint:SetText("No map art available for this zone.") end
 
@@ -390,6 +438,8 @@ refreshArt = function()
     end
   end
   for i = n + 1, #f.previewArt.markers do f.previewArt.markers[i]:Hide() end
+  Map.DrawRoute(f.previewArt.map, sel, f.previewArt.w or 0, f.previewArt.h or 0,
+    ok and sel ~= nil and sel.mapId == mapId and sel.kind ~= "vendor")
   updatePlayerDot()
 end
 
@@ -431,29 +481,105 @@ local function recompute()
   pushToMap()
 end
 
-local function selectItem(item)
-  state.item = item
-  frame.itemList.selected = item and item.id or nil
-  frame.itemList:Refresh()
-  db().lastItem = item and item.id or nil
-  recompute()
-end
+local suppressSearch, dropdownWanted = false, false
 
 local function zoneItems(zone)
   if zone.id == 0 then return Data.GetAllItems() end
   return Data.GetZoneItems(zone.id, state.filter)
 end
 
+-- With no zone chosen the search covers every item in the world; when the chosen zone has no match,
+-- the search widens to the world; picking such an item switches the zone to Anywhere.
 local function filteredItems()
-  local out = {}
-  if not state.zone then return out end
-  for _, it in ipairs(zoneItems(state.zone)) do
-    if matches(it.name, itemFilter) and Data.InCategory(it.id, Data.CATEGORIES[state.catIdx].key) then
-      out[#out + 1] = it
+  local catKey = Data.CATEGORIES[state.catIdx].key
+  local function collect(list)
+    local out = {}
+    for _, it in ipairs(list) do
+      if matches(it.name, itemFilter) and Data.InCategory(it.id, catKey) then out[#out + 1] = it end
     end
+    return out
   end
-  return out
+  local zone = state.zone or ANYWHERE
+  local out = collect(zoneItems(zone))
+  if #out == 0 and zone.id ~= 0 then
+    out = collect(Data.GetAllItems())
+    return out, #out > 0
+  end
+  return out, false
 end
+
+local function itemInZone(zone, itemId)
+  if not zone or zone.id == 0 then return true end
+  for _, it in ipairs(zoneItems(zone)) do
+    if it.id == itemId then return true end
+  end
+  return false
+end
+-- The item list is only a drop-down under the search box: shown while typing or browsing a category.
+local function refreshItems()
+  local f = frame
+  f.itemList.selected = state.item and state.item.id or nil
+  local show = dropdownWanted and (itemFilter ~= "" or state.catIdx ~= 1)
+  if show then
+    local data = filteredItems()
+    f.itemList:SetData(data)
+    f.dropdownEmpty:SetShown(#data == 0)
+    f.dropdown:Show()
+  else
+    f.dropdown:Hide()
+  end
+end
+
+local zoneDropWanted = false
+
+-- The zone list is a drop-down too: it opens when the zone box is clicked or typed in.
+local function refreshZoneDrop()
+  local f = frame
+  if zoneDropWanted then
+    local out = {}
+    for _, z in ipairs(zones) do
+      if matches(z.name, zoneFilter) then out[#out + 1] = z end
+    end
+    f.zoneList.selected = state.zone and state.zone.id or nil
+    f.zoneList:SetData(out)
+    f.zoneDrop:Show()
+  else
+    f.zoneDrop:Hide()
+  end
+end
+
+local function setZoneText(zone)
+  suppressSearch = true
+  frame.zoneSearch:SetText(zone and zone.name or "")
+  suppressSearch = false
+end
+
+local function hideDropdown()
+  dropdownWanted = false
+  zoneDropWanted = false
+  if frame then
+    frame.dropdown:Hide()
+    frame.zoneDrop:Hide()
+  end
+end
+
+local function selectItem(item)
+  state.item = item
+  if item and (not state.zone or not itemInZone(state.zone, item.id)) then
+    state.zone = ANYWHERE
+    setZoneText(ANYWHERE)
+    db().lastZone = ANYWHERE.id
+  end
+  itemFilter = ""
+  suppressSearch = true
+  frame.itemSearch:SetText(item and item.name or "")
+  suppressSearch = false
+  hideDropdown()
+  db().lastItem = item and item.id or nil
+  if item then FP.Plan.AddRecent(item.id) end
+  recompute()
+end
+
 local function refreshFilterWidgets()
   local f, flt = frame, state.filter
   f.typeButton:SetText(flt.type or "Any type")
@@ -468,32 +594,36 @@ end
 filtersChanged = function()
   db().filter = state.filter
   refreshFilterWidgets()
-  frame.itemList.selected = state.item and state.item.id or nil
-  frame.itemList:SetData(filteredItems())
+  refreshItems()
   recompute()
 end
 
 local function selectZone(zone)
   state.zone = zone
   state.item = nil
-  frame.zoneList.selected = zone and zone.id or nil
-  frame.zoneList:Refresh()
+  zoneFilter = ""
+  setZoneText(zone)
+  hideDropdown()
   db().lastZone = zone and zone.id or nil
-  frame.itemList.selected = nil
-  frame.itemList:SetData(filteredItems())
+  suppressSearch = true
+  frame.itemSearch:SetText("")
+  suppressSearch = false
+  itemFilter = ""
+  refreshItems()
   recompute()
-end
-
-local function filteredZones()
-  local out = {}
-  for _, z in ipairs(zones) do
-    if matches(z.name, zoneFilter) then out[#out + 1] = z end
-  end
-  return out
 end
 
 local function chat(msg)
   DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. msg)
+end
+
+-- The selected result as a destination for the travel planner.
+local function selectedDestination()
+  local a = currentArea()
+  if not a then return nil end
+  local label = a.kind == "vendor" and a.vendor.name
+    or ((state.item and state.item.name or "Farm area") .. " - " .. (a.zoneName or areaZoneName(a)))
+  return { name = label, m = a.mapId, x = a.tx, y = a.ty }
 end
 
 -- ---------------------------------------------------------------------------
@@ -530,7 +660,7 @@ local function build()
 
   f.preview = CreateFrame("Frame", nil, f, "BackdropTemplate")
   f.preview:SetSize(PREVIEW_W + 4, PREVIEW_H + 4)
-  f.preview:SetPoint("TOPLEFT", 514, -62)
+  f.preview:SetPoint("TOPLEFT", 12, -92)
   f.preview:SetBackdrop({
     bgFile = "Interface/Tooltips/UI-Tooltip-Background",
     edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
@@ -561,51 +691,139 @@ local function build()
   f.previewArt.clip:SetSize(PREVIEW_W, PREVIEW_H)
   f.previewHint = f.preview:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.previewHint:SetPoint("CENTER")
-  f.previewHint:SetWidth(240)
-  f.previewHint:SetText("Pick a zone, or search an item in Anywhere, to see it on the map.")
+  f.previewHint:SetWidth(420)
+  f.previewHint:SetText("Search an item above, or pick a zone, to see it on the map.")
 
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 16, -12)
-  title:SetText("FarmPlanner")
+  title:SetText("Advisor")
 
   local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", -4, -4)
+
+  -- two tabs: the farm planner and the travel planner (a panel that covers the farm widgets)
+  f.travel = FP.TravelUI.Create(f, { destination = selectedDestination })
+  local function tab(text, x, which)
+    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    b:SetSize(80, 22)
+    b:SetPoint("TOPLEFT", x, -10)
+    b:SetFrameLevel(f:GetFrameLevel() + 90)
+    b:SetText(text)
+    b:SetScript("OnClick", function() f.selectTab(which) end)
+    return b
+  end
+  f.farmTab = tab("Farm", 140, "farm")
+  f.travelTab = tab("Travel", 224, "travel")
+  f.selectTab = function(which)
+    local travel = which == "travel"
+    f.travel:SetShown(travel)
+    f.farmTab:SetEnabled(travel)
+    f.travelTab:SetEnabled(not travel)
+    hideDropdown()
+  end
+  f.farmTab:SetEnabled(false)
 
   local function header(text, x)
     local h = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     h:SetPoint("TOPLEFT", x, -44)
     h:SetText(text)
   end
-  header("1. Zone", 16)
-  header("2. Item / reagent", 226)
-  header("3. Map and places", 516)
-  header("4. Details", 830)
+  header("Zone (optional)", 16)
+  header("Item or reagent: search, then see where to go", 214)
+  header("Details", 830)
 
-  f.zoneSearch = createSearchBox(f, 12, -62, 200, function(text)
+  f.zoneSearch = createSearchBox(f, 12, -62, 196, function(text)
+    if suppressSearch then return end
     zoneFilter = text
-    f.zoneList:SetData(filteredZones())
+    zoneDropWanted = true
+    dropdownWanted = false
+    f.dropdown:Hide()
+    refreshZoneDrop()
   end)
-  f.zoneList = createList(f, 12, -88, 200, 510, false, selectZone)
+  f.zoneSearch:HookScript("OnEditFocusGained", function(self)
+    self:HighlightText()
+    zoneFilter = ""
+    zoneDropWanted = true
+    f.dropdown:Hide()
+    refreshZoneDrop()
+  end)
+  f.zoneSearch:HookScript("OnEditFocusLost", function()
+    if C_Timer and C_Timer.After then
+      C_Timer.After(0.3, function()
+        if not f.zoneDrop:IsMouseOver() and not f.zoneSearch:HasFocus() then
+          zoneDropWanted = false
+          f.zoneDrop:Hide()
+          setZoneText(state.zone)
+        end
+      end)
+    end
+  end)
+  f.zoneSearch:HookScript("OnEscapePressed", function()
+    zoneDropWanted = false
+    f.zoneDrop:Hide()
+    setZoneText(state.zone)
+  end)
+  f.zoneSearch:HookScript("OnEnterPressed", function()
+    local first = f.zoneDrop:IsShown() and f.zoneList.data[1]
+    if first then selectZone(first) end
+  end)
+  f.zoneDrop = CreateFrame("Frame", nil, f, "BackdropTemplate")
+  f.zoneDrop:SetSize(200, 262)
+  f.zoneDrop:SetPoint("TOPLEFT", 12, -86)
+  f.zoneDrop:SetFrameStrata("TOOLTIP")
+  f.zoneDrop:EnableMouse(true)
+  f.zoneDrop:SetBackdrop({
+    bgFile = "Interface/Tooltips/UI-Tooltip-Background",
+    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  })
+  f.zoneDrop:SetBackdropColor(0.03, 0.03, 0.03, 0.98)
+  f.zoneDrop:Hide()
+  f.zoneList = createList(f.zoneDrop, 4, -4, 200, 254, false, selectZone)
   f.zoneList.render = function(row, d)
     row.text:SetText(d.name)
     row.text:SetTextColor(1, 1, 1)
   end
 
-  f.itemSearch = createSearchBox(f, 222, -62, 176, function(text)
+  f.itemSearch = createSearchBox(f, 210, -62, 330, function(text)
+    if suppressSearch then return end
     itemFilter = text
-    f.itemList.selected = state.item and state.item.id or nil
-    f.itemList:SetData(filteredItems())
+    dropdownWanted = true
+    zoneDropWanted = false
+    f.zoneDrop:Hide()
+    refreshItems()
+  end)
+  f.itemSearch:HookScript("OnEditFocusGained", function(self)
+    self:HighlightText()
+    dropdownWanted = true
+    zoneDropWanted = false
+    f.zoneDrop:Hide()
+    refreshItems()
+  end)
+  f.itemSearch:HookScript("OnEditFocusLost", function()
+    if C_Timer and C_Timer.After then
+      C_Timer.After(0.3, function()
+        if not f.dropdown:IsMouseOver() and not f.itemSearch:HasFocus() then hideDropdown() end
+      end)
+    end
+  end)
+  f.itemSearch:HookScript("OnEscapePressed", hideDropdown)
+  f.itemSearch:HookScript("OnEnterPressed", function()
+    -- Enter picks the first match
+    local first = f.dropdown:IsShown() and f.itemList.data[1]
+    if first then selectItem(first) end
   end)
   f.catButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  f.catButton:SetSize(104, 22)
-  f.catButton:SetPoint("TOPLEFT", 400, -61)
+  f.catButton:SetSize(110, 22)
+  f.catButton:SetPoint("TOPLEFT", 548, -61)
   f.catButton:SetText(Data.CATEGORIES[state.catIdx].text)
   f.catButton:SetScript("OnClick", function(self)
     state.catIdx = state.catIdx % #Data.CATEGORIES + 1
     db().catIdx = state.catIdx
     self:SetText(Data.CATEGORIES[state.catIdx].text)
-    f.itemList.selected = state.item and state.item.id or nil
-    f.itemList:SetData(filteredItems())
+    dropdownWanted = true
+    refreshItems()
   end)
   f.catButton:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -613,7 +831,24 @@ local function build()
     GameTooltip:Show()
   end)
   f.catButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  f.itemList = createList(f, 222, -88, 280, 510, true, selectItem)
+  -- the drop-down with the matches, drawn above everything else
+  f.dropdown = CreateFrame("Frame", nil, f, "BackdropTemplate")
+  f.dropdown:SetSize(340, 262)
+  f.dropdown:SetPoint("TOPLEFT", 214, -86)
+  f.dropdown:SetFrameStrata("TOOLTIP")
+  f.dropdown:EnableMouse(true)
+  f.dropdown:SetBackdrop({
+    bgFile = "Interface/Tooltips/UI-Tooltip-Background",
+    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  })
+  f.dropdown:SetBackdropColor(0.03, 0.03, 0.03, 0.98)
+  f.dropdown:Hide()
+  f.dropdownEmpty = f.dropdown:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.dropdownEmpty:SetPoint("TOP", 0, -12)
+  f.dropdownEmpty:SetText("No item matches.")
+  f.itemList = createList(f.dropdown, 4, -4, 340, 254, true, selectItem)
   f.itemList.render = function(row, d)
     local name, quality, icon = Data.GetItemInfo(d.id)
     row.icon:SetTexture(icon or QUESTION_MARK)
@@ -733,8 +968,8 @@ local function build()
   f.areaButtons = {}
   for i = 1, 9 do
     local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    b:SetSize(300, 20)
-    b:SetPoint("TOPLEFT", 516, -300 - (i - 1) * 21)
+    b:SetSize(262, 20)
+    b:SetPoint("TOPLEFT", 14 + ((i - 1) % 3) * 266, -490 - math.floor((i - 1) / 3) * 22)
     b:SetScript("OnClick", function()
       state.areaIdx = i
       renderDetails()
@@ -779,7 +1014,6 @@ local function build()
     if not a then return end
     pushToMap()
     Map.OpenZone(a.mapId)
-    f:Hide()
   end)
   f.goButton = actionButton("Navigate", 930, function()
     local a = currentArea()
@@ -808,6 +1042,46 @@ local function build()
   end)
   actionButton("Clear", 1030, function() Map.Clear() end)
 
+  local function smallButton(text, x, y, w, tooltip, onClick)
+    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    b:SetSize(w, 22)
+    b:SetPoint("TOPLEFT", x, y)
+    b:SetText(text)
+    b:SetScript("OnClick", onClick)
+    tip(b, tooltip)
+    return b
+  end
+  f.favButton = smallButton("Favourite", 14, -566, 96, "Mark this item as a favourite. Use the Favourites category next to the search box to find it quickly.", function()
+    if not state.item then return end
+    FP.Plan.ToggleFavorite(state.item.id)
+    renderDetails()
+    if Data.CATEGORIES[state.catIdx].key == "fav" then filtersChanged() end
+  end)
+  f.listButton = smallButton("Add to list", 112, -566, 96, "Add or remove this item on your shopping list. The Plan list button then finds the one zone that covers most of the list.", function()
+    if not state.item then return end
+    if FP.Plan.ListHas(state.item.id) then FP.Plan.ListRemove(state.item.id) else FP.Plan.ListAdd(state.item.id) end
+    renderDetails()
+    if Data.CATEGORIES[state.catIdx].key == "list" then filtersChanged() end
+  end)
+  f.planButton = smallButton("Plan list", 210, -566, 96, "Find the best zone for everything on your shopping list and walk you through the stops. Continue with /farm next.", function()
+    f:Hide()
+    FP.Plan.Run()
+  end)
+  f.tripButton = smallButton("Trip: farm + vendor", 308, -566, 150, "Navigate to this area, then on to the nearest vendor that sells the item. Type /farm next to go to the next stop.", function()
+    local a = currentArea()
+    if not a or not state.item then return end
+    local stops = FP.Plan.TripFor(state.item.id, a)
+    if #stops == 0 then return end
+    FP.Plan.StartTrip(stops)
+    if a.kind ~= "vendor" then FP.Session.Prepare(a, state.item.id, state.item.name) end
+    Map.OpenZone(a.mapId)
+    f:Hide()
+  end)
+  smallButton("Next stop", 460, -566, 90, "Go to the next stop of your trip (same as /farm next).", function() FP.Plan.Next() end)
+  f.routeButton = smallButton("Route", 552, -566, 56, "How to get to the selected area fastest: hearthstone, flight points, boats or riding. Opens the Travel tab.", function()
+    UI.ShowTravel(selectedDestination())
+  end)
+
   local hudButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   hudButton:SetSize(120, 22)
   hudButton:SetPoint("TOPRIGHT", -34, -9)
@@ -820,7 +1094,35 @@ local function build()
   end)
   hudButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+  local historyButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  historyButton:SetSize(110, 22)
+  historyButton:SetPoint("RIGHT", hudButton, "LEFT", -6, 0)
+  historyButton:SetText("Session history")
+  historyButton:SetScript("OnClick", function() FP.History.Toggle() end)
+  tip(historyButton, "Your saved farming sessions: time, drops, xp and gold, with the rate per hour. Also /farm history.")
+
+  -- click anywhere else closes the drop-downs (edit boxes keep focus on clicks elsewhere, so poll the mouse)
+  local closer = CreateFrame("Frame", nil, f)
+  closer:SetScript("OnUpdate", function()
+    if not (f.dropdown:IsShown() or f.zoneDrop:IsShown()) then return end
+    if not IsMouseButtonDown("LeftButton") then return end
+    if f.dropdown:IsMouseOver() or f.zoneDrop:IsMouseOver() or f.itemSearch:IsMouseOver()
+      or f.zoneSearch:IsMouseOver() or f.catButton:IsMouseOver() then return end
+    f.itemSearch:ClearFocus()
+    f.zoneSearch:ClearFocus()
+    hideDropdown()
+    setZoneText(state.zone)
+  end)
+  f:SetScript("OnHide", function()
+    f.itemSearch:ClearFocus()
+    f.zoneSearch:ClearFocus()
+    hideDropdown()
+  end)
+
   f:SetScript("OnShow", function()
+    f.itemSearch:ClearFocus()
+    f.zoneSearch:ClearFocus()
+    hideDropdown()
     -- the caches stay valid for a couple of minutes; reopening is instant
     if not lastReset or GetTime() - lastReset > 120 then
       lastReset = GetTime()
@@ -832,7 +1134,6 @@ local function build()
     if #zones <= 1 then
       chat("no zones found. LootInsight must be installed and enabled (it provides the spawn data); run /farm debug for details.")
     end
-    f.zoneList:SetData(filteredZones())
     local want = state.zone and state.zone.id or db().lastZone
     if want then
       for _, z in ipairs(zones) do
@@ -849,6 +1150,8 @@ local function build()
         end
       end
     end
+    setZoneText(state.zone)
+    hideDropdown()
     renderDetails()
   end)
 
@@ -862,19 +1165,47 @@ local function build()
   renderDetails()
 end
 
+local function ensureFrame()
+  if frame then return true end
+  local ok, err = pcall(build)
+  if not ok then
+    -- a half-built window would show up empty next time: throw it away and say why
+    if frame then frame:Hide() end
+    frame = nil
+    chat("the window could not be built: " .. tostring(err))
+    return false
+  end
+  return true
+end
+
 function UI.Toggle()
   if not Data.IsAvailable() then
     chat("LootInsight not found: drop areas are unavailable, only vendor search works. Install LootInsight for drops.")
   end
-  if not frame then
-    local ok, err = pcall(build)
-    if not ok then
-      -- a half-built window would show up empty next time: throw it away and say why
-      if frame then frame:Hide() end
-      frame = nil
-      chat("the window could not be built: " .. tostring(err))
-      return
-    end
-  end
+  if not ensureFrame() then return end
   if frame:IsShown() then frame:Hide() else frame:Show() end
+end
+
+-- Opens the Travel tab, optionally with a destination { name, m, x, y }.
+function UI.ShowTravel(dest)
+  if not ensureFrame() then return end
+  frame:Show()
+  frame.selectTab("travel")
+  if dest then frame.travel:SetDestination(dest) end
+end
+
+-- Opens the window on one item, searching the whole world ("Anywhere").
+function UI.ShowItem(item)
+  if not ensureFrame() then return end
+  state.zone, state.item = nil, nil
+  state.catIdx = 1
+  db().catIdx, db().lastZone, db().lastItem = 1, ANYWHERE.id, item.id
+  frame.catButton:SetText(Data.CATEGORIES[1].text)
+  frame.itemSearch:SetText("")
+  if frame:IsShown() then
+    frame:GetScript("OnShow")(frame)
+  else
+    frame:Show()
+  end
+  if not state.item or state.item.id ~= item.id then selectItem(item) end
 end

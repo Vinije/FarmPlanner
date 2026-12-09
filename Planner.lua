@@ -14,6 +14,13 @@ local MAX_VENDORS = 3
 local MAX_DROP_ZONES = 3
 local MAX_GATHER_ZONES = 3
 
+-- Efficiency model (estimates): how often a spawn comes back and how many kills or nodes one player
+-- can realistically clear per hour, including running between spawns. Elites take much longer.
+local RESPAWN = { drop = 120, gather = 300 }
+local CLEAR_CAP = { drop = 150, gather = 60 }
+local ELITE_CAP = 40
+local ROUTE_POINTS = 14
+
 Planner.RADII = {
   { key = "S", value = 0.04 },
   { key = "M", value = 0.06 },
@@ -62,13 +69,47 @@ local function sortedKeys(t)
   return keys
 end
 
-local function describeArea(grid, cell, cx, cy, radius, npcInfo, mapId)
+-- A walking loop through the spawns of an area: spawns are thinned out so no two stops are closer than
+-- a quarter of the radius, then ordered nearest-neighbour starting at `start`. Returns { {x=, y=}, ... }.
+local function buildRoute(members, start, radius)
+  local kept, minD2 = {}, (radius / 4) ^ 2
+  for _, p in ipairs(members) do
+    local ok = true
+    for _, k in ipairs(kept) do
+      local dx, dy = p.sx - k.sx, p.sy - k.sy
+      if dx * dx + dy * dy < minD2 then ok = false break end
+    end
+    if ok then kept[#kept + 1] = p end
+  end
+  if #kept > ROUTE_POINTS then
+    table.sort(kept, function(a, b) return a.w > b.w end)
+    for i = #kept, ROUTE_POINTS + 1, -1 do kept[i] = nil end
+  end
+  local route, cur = {}, start
+  local left = {}
+  for _, p in ipairs(kept) do if p ~= start then left[#left + 1] = p end end
+  route[1] = { x = start.x, y = start.y }
+  while #left > 0 do
+    local bi, bd = 1, math.huge
+    for i, p in ipairs(left) do
+      local dx, dy = p.sx - cur.sx, p.sy - cur.sy
+      local d = dx * dx + dy * dy
+      if d < bd then bi, bd = i, d end
+    end
+    cur = table.remove(left, bi)
+    route[#route + 1] = { x = cur.x, y = cur.y }
+  end
+  return route
+end
+
+local function describeArea(grid, cell, cx, cy, radius, npcInfo, mapId, gather)
   local members, perNpc = {}, {}
-  local score = 0
+  local score, elites = 0, 0
   eachNear(grid, cell, cx, cy, radius, function(p)
     members[#members + 1] = p
     score = score + p.w
     perNpc[p.npc] = (perNpc[p.npc] or 0) + 1
+    if npcInfo[p.npc].elite then elites = elites + 1 end
   end)
   if #members == 0 then return nil end
 
@@ -95,6 +136,12 @@ local function describeArea(grid, cell, cx, cy, radius, npcInfo, mapId)
     if d < best then target, best = p, d end
   end
 
+  local kind = gather and "gather" or "drop"
+  local eliteShare = elites / #members
+  local cap = CLEAR_CAP[kind] * (1 - eliteShare) + ELITE_CAP * eliteShare
+  local killsPerHour = math.min(#members * 3600 / RESPAWN[kind], cap)
+  local chance = score / #members
+
   return {
     mapId = mapId,
     x = cx / ASPECT, y = cy,
@@ -102,14 +149,20 @@ local function describeArea(grid, cell, cx, cy, radius, npcInfo, mapId)
     tx = target.x, ty = target.y,
     score = score,
     spawns = #members,
-    chance = score / #members,
+    chance = chance,
+    killsPerHour = killsPerHour,
+    perHour = killsPerHour * chance,
+    -- spawns per 1% of the map's width x height, to compare how tightly packed areas are
+    density = #members / (math.pi * (radius / ASPECT) * radius * 10000),
+    eliteShare = eliteShare,
+    route = buildRoute(members, target, radius),
     npcs = npcs,
     trusted = trusted,
   }
 end
 
 -- Greedy search for up to MAX_AREAS non-overlapping circles holding the largest total weight of points.
-local function cluster(points, npcInfo, radius, mapId)
+local function cluster(points, npcInfo, radius, mapId, gather)
   local areas = {}
   local cell = radius
   local grid = buildGrid(points, cell)
@@ -136,12 +189,17 @@ local function cluster(points, npcInfo, radius, mapId)
       if sw > 0 then cx, cy = sx / sw, sy / sw end
     end
 
-    local area = describeArea(grid, cell, cx, cy, radius, npcInfo, mapId)
+    local area = describeArea(grid, cell, cx, cy, radius, npcInfo, mapId, gather)
     if not area then break end
     areas[#areas + 1] = area
 
     eachNear(grid, cell, cx, cy, radius * 2, function(q) q.alive = false end)
   end
+  -- best first: the estimated items per hour decides, not just the raw density
+  table.sort(areas, function(a, b)
+    if a.perHour ~= b.perHour then return a.perHour > b.perHour end
+    return a.score > b.score
+  end)
   return areas
 end
 
@@ -218,7 +276,7 @@ function Planner.FindGather(mapId, itemId, radius, filter)
   for _ in pairs(info) do result.sources = result.sources + 1 end
   if #points == 0 then return result end
 
-  result.areas = cluster(points, info, radius, mapId)
+  result.areas = cluster(points, info, radius, mapId, true)
   for _, a in ipairs(result.areas) do a.kind = "gather" end
   return result
 end
@@ -257,13 +315,13 @@ function Planner.FindAnywhere(itemId, radius, filter)
       local a = copyArea(top)
       a.kind, a.zoneName = "drop", z.name
       a.label = string.format(a.chance < 0.1 and "%s %.1f%%" or "%s %.0f%%", z.name, a.chance * 100)
-      a.btn = "D: " .. a.label
+      a.btn = string.format("D: %s ~%.0f/h", a.label, a.perHour)
       drops[#drops + 1] = a
     end
     J.Yield()
   end
   table.sort(drops, function(a, b)
-    if a.chance ~= b.chance then return a.chance > b.chance end
+    if a.perHour ~= b.perHour then return a.perHour > b.perHour end
     return a.mapId < b.mapId
   end)
   for i = 1, math.min(#drops, MAX_DROP_ZONES) do areas[#areas + 1] = drops[i] end
@@ -275,14 +333,14 @@ function Planner.FindAnywhere(itemId, radius, filter)
       if a then
         a.zoneName = Data.ZoneName(m) or ("map " .. m)
         a.label = a.zoneName
-        a.btn = "G: " .. a.zoneName
+        a.btn = string.format("G: %s ~%.0f/h", a.zoneName, a.perHour)
         gather[#gather + 1] = a
       end
       J.Yield()
     end
   end
   table.sort(gather, function(a, b)
-    if a.score ~= b.score then return a.score > b.score end
+    if a.perHour ~= b.perHour then return a.perHour > b.perHour end
     return a.mapId < b.mapId
   end)
   for i = 1, math.min(#gather, MAX_GATHER_ZONES) do areas[#areas + 1] = gather[i] end
@@ -309,11 +367,11 @@ function Planner.FindInZone(mapId, itemId, radius, filter)
   local areas = {}
   for i, top in ipairs(drops.areas) do
     local a = copyArea(top)
-    a.kind, a.btn = "drop", string.format(a.chance < 0.1 and "Drop #%d %.1f%%" or "Drop #%d %.0f%%", i, a.chance * 100)
+    a.kind, a.btn = "drop", string.format("Drop #%d ~%.0f/h", i, a.perHour)
     areas[#areas + 1] = a
   end
   for i, a in ipairs(gather.areas) do
-    a.btn = "Gather #" .. i
+    a.btn = string.format("Gather #%d ~%.0f/h", i, a.perHour)
     areas[#areas + 1] = a
   end
   local nv = 0
@@ -357,7 +415,7 @@ function Planner.Suggest(itemId, radius)
   local best
   for _, z in ipairs(Data.GetZones()) do
     local a = Planner.Find(z.id, itemId, radius).areas[1]
-    if a and (not best or a.chance > best.area.chance) then best = { zone = z, area = a } end
+    if a and (not best or a.perHour > best.area.perHour) then best = { zone = z, area = a } end
     FP.Jobs.Yield()
   end
   if best then best.lo, best.hi = Planner.LevelRange(best.area) end
@@ -382,4 +440,36 @@ end
 
 function Planner.ResetSuggestions()
   suggestCache = {}
+end
+
+-- Warnings for an area as short strings; playerLevel may be nil.
+function Planner.Danger(area, playerLevel)
+  local out = {}
+  if (area.eliteShare or 0) > 0 then
+    out[#out + 1] = string.format("%.0f%% of the spawns are elites", area.eliteShare * 100)
+  end
+  local _, hi = Planner.LevelRange(area)
+  if playerLevel and hi then
+    if hi >= playerLevel + 5 then
+      out[#out + 1] = string.format("mobs up to level %d, much higher than you (%d)", hi, playerLevel)
+    elseif hi >= playerLevel + 3 then
+      out[#out + 1] = string.format("mobs up to level %d, tough at your level (%d)", hi, playerLevel)
+    end
+  end
+  return out
+end
+
+-- Items per hour you actually measured for this item on this map, from saved sessions of 5+ minutes:
+-- perHour, sessions, seconds (nil when there is no usable session).
+function Planner.Measured(itemId, mapId)
+  local sessions = _G.FarmPlannerDB and _G.FarmPlannerDB.sessions
+  if not sessions then return nil end
+  local secs, count, n = 0, 0, 0
+  for _, s in ipairs(sessions) do
+    if s.itemId == itemId and s.mapId == mapId and (s.secs or 0) >= 300 then
+      secs, count, n = secs + s.secs, count + (s.target or 0), n + 1
+    end
+  end
+  if n == 0 then return nil end
+  return count * 3600 / secs, n, secs
 end

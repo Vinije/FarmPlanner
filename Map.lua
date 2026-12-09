@@ -66,11 +66,56 @@ local function getRegion(i)
   return r
 end
 
+-- The walking loop of an area, drawn as a closed polyline (with a dot on the first stop) on `host`, a frame
+-- whose size maps to W x H. Hides the loop when `visible` is false or the area has no route.
+function Map.DrawRoute(host, area, W, H, visible)
+  if not host.CreateLine then return end
+  if not host.routeFrame then
+    local rf = CreateFrame("Frame", nil, host)
+    rf:SetAllPoints(host)
+    rf:SetFrameStrata("FULLSCREEN_DIALOG")
+    rf:SetFrameLevel(host:GetFrameLevel() + 20)
+    rf:EnableMouse(false)
+    host.routeFrame, host.lines = rf, {}
+    host.routeStart = rf:CreateTexture(nil, "OVERLAY")
+    host.routeStart:SetTexture(BLOB)
+    host.routeStart:SetSize(10, 10)
+    host.routeStart:SetVertexColor(0.2, 1, 0.2, 1)
+  end
+  local route = visible and area and area.route
+  local n = route and #route > 1 and #route or 0
+  for i = 1, math.max(n, #host.lines) do
+    local ln = host.lines[i]
+    if i <= n then
+      if not ln then
+        ln = host.routeFrame:CreateLine(nil, "OVERLAY")
+        ln:SetThickness(2)
+        ln:SetColorTexture(1, 1, 1, 0.85)
+        host.lines[i] = ln
+      end
+      local a, b = route[i], route[i % n + 1]
+      ln:SetStartPoint("TOPLEFT", host, a.x * W, -a.y * H)
+      ln:SetEndPoint("TOPLEFT", host, b.x * W, -b.y * H)
+      ln:Show()
+    elseif ln then
+      ln:Hide()
+    end
+  end
+  if n > 0 then
+    host.routeStart:ClearAllPoints()
+    host.routeStart:SetPoint("CENTER", host, "TOPLEFT", route[1].x * W, -route[1].y * H)
+    host.routeStart:Show()
+  else
+    host.routeStart:Hide()
+  end
+end
 local function layout()
   if not acquireOverlay() then return end
   local W, H = overlay.child:GetWidth(), overlay.child:GetHeight()
   local shown = currentMapId()
   local drawable = shown ~= nil and W > 0 and H > 0
+  local sel = state.areas[state.selected]
+  Map.DrawRoute(overlay, sel, W, H, drawable and sel ~= nil and sel.mapId == shown)
   for i = 1, math.max(#overlay.regions, #state.areas) do
     local a = state.areas[i]
     if drawable and a and a.mapId == shown then

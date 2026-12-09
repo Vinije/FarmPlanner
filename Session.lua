@@ -163,6 +163,7 @@ function S.Stop(silent)
       itemId = snap.itemId, itemName = snap.itemName, mapId = snap.mapId,
     }
     while #d.sessions > MAX_HISTORY do table.remove(d.sessions, 1) end
+    if FP.History then FP.History.Refresh() end
     if not silent then S.PrintSummary(snap) end
   end
   S.RefreshHUD()

@@ -4,9 +4,14 @@ SLASH_FARMPLANNER1 = "/farmplanner"
 SLASH_FARMPLANNER2 = "/farm"
 SLASH_FARMPLANNER3 = "/fp"
 
-SlashCmdList["FARMPLANNER"] = function(msg)
-  msg = (msg or ""):lower():match("^%s*(.-)%s*$")
-  if msg == "clear" then
+SlashCmdList["FARMPLANNER"] = function(raw)
+  raw = (raw or ""):match("^%s*(.-)%s*$")
+  local msg = raw:lower()
+  if msg == "" or msg == "show" then
+    FP.UI.Toggle()
+  elseif FP.Plan.Slash(raw) then
+    return
+  elseif msg == "clear" then
     FP.Map.Clear()
     DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r map marks and waypoint cleared.")
   elseif msg == "debug" then
@@ -32,9 +37,16 @@ SlashCmdList["FARMPLANNER"] = function(msg)
   elseif msg == "stop" then
     if not FP.Session.Stop() then DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r no active session.") end
   elseif msg == "history" then
+    FP.History.Toggle()
+  elseif msg == "history chat" then
     FP.Session.PrintHistory(5)
+  elseif msg == "help" then
+    local say = function(s) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. s) end
+    say("/farm  open the window;  /farm <item name or link>  search an item worldwide;  /farm go <item>  walk to the best spot")
+    say("/farm list [add|remove|clear] <item>, /farm plan  shopping list and best-zone trip;  /farm next  next stop")
+    say("/farm route <place>  fastest way there;  /farm travel  open the Travel tab;  /farm fav <item>, /farm recent, /farm tooltip, /farm hud, /farm stop, /farm history, /farm clear")
   else
-    FP.UI.Toggle()
+    FP.Plan.Search(raw)
   end
 end
 

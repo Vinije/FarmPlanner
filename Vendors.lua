@@ -111,6 +111,8 @@ local function worldPos(map, x, y)
   return continent, wx, wy
 end
 
+V.WorldPos = worldPos
+
 -- Yards between two map points, or nil when they are on different continents (or unknown).
 function V.Distance(mapA, xa, ya, mapB, xb, yb)
   local ca, ax, ay = worldPos(mapA, xa, ya)

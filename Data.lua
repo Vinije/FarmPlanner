@@ -413,10 +413,16 @@ Data.CATEGORIES = {
   { key = "ore", text = "Ore / mining" },
   { key = "skin", text = "Skinning" },
   { key = "vendor", text = "Vendor-sold" },
+  { key = "fav", text = "Favourites" },
+  { key = "recent", text = "Recent" },
+  { key = "list", text = "Shopping list" },
 }
 
 function Data.InCategory(itemId, key)
   if not key then return true end
+  if key == "fav" then return FP.Plan.IsFavorite(itemId) end
+  if key == "recent" then return FP.Plan.IsRecent(itemId) end
+  if key == "list" then return FP.Plan.ListHas(itemId) end
   if key == "vendor" then
     return FP.VendorData ~= nil and FP.VendorData.items[itemId] ~= nil
   end

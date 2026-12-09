@@ -15,9 +15,15 @@ FarmPlanner is a World of Warcraft Forever addon for people who farm. Instead of
 - **Mob filters**: level range ("My level -3 / +2"), hide elites, hide unknown levels, creature type, and No casters / Melee only (for example a mage farming melee humanoids).
 - **Map preview and zone background**: the zone map is drawn inside the addon with all results on it. Click a marker to select it.
 - **Show on the world map and navigate**: areas are drawn on the real world map and a waypoint is set (TomTom arrow if installed, otherwise the built-in map pin).
-- **Farming session HUD**: the timer starts automatically when you arrive in the area. It tracks time, XP and XP/hour, farmed items, items per hour, and gold (looted coin plus vendor value of items) with gold per hour. Sessions are saved to a history.
+- **Farming session HUD**: the timer starts automatically when you arrive in the area. It tracks time, XP and XP/hour, farmed items, items per hour, and gold (looted coin plus vendor value of items) with gold per hour. Sessions are saved to a history, which the **Session history** button (or `/farm history`) shows with time, drops, XP and gold and their rates per hour.
 - **Suggestions**: written advice about the mob levels in an area and the best drop spot overall.
-- **Honest numbers**: drop chances come from your own kills, with a database estimate as a starting point. Anything unverified is clearly marked.
+- **Efficiency ranking**: areas are ordered by estimated items per hour (spawn density, respawn, elites and how fast one player can clear them), not just by chance per kill. Your own saved sessions show up as "You measured ~N/h here".
+- **Route and warnings**: the selected area shows a walking loop through its spawns on the world map, plus warnings for elites and mobs far above your level.
+- **Farm or buy**: the item's price (Auctionator or TSM if installed, otherwise the vendor sell price) and what farming is worth per hour; trips chain a farm area with the nearest vendor.
+- **Travel tab**: the fastest way to any town, flight point, zone or the selected farm area, combining your hearthstone, flight paths, boats, zeppelins, the Deeprun Tram and riding, with the alternatives. Flight points you open in game are learned exactly; the built-in list and all times are approximations. You can pick where your hearthstone is bound (to see what rebinding would give you) and tick the teleport spells you have (mage, druid, shaman); they are ticked automatically when the spell is known. Spell reagents are not checked.
+- **Shopping list**: collect several items and let FarmPlanner pick the single best zone, then walk the stops with `/farm next`.
+- **Favourites, recent items, `/farm <item>` and tooltips**: quick access, plus a "farm here" line on item tooltips (hold Shift on an item once to look it up).
+- **Honest numbers**: drop chances come from your own kills, with a database estimate as a starting point. Anything unverified is clearly marked. Items per hour are estimates built on assumed respawn times and clear speed.
 - **Minimap button** that also shows up in the One For All list.
 
 ## Requirements
@@ -36,19 +42,19 @@ FarmPlanner is a World of Warcraft Forever addon for people who farm. Instead of
 
 ### 1. Choose a zone
 
-Open the window with `/farm`, `/fp` or the minimap button. Pick a zone in the left list, or choose **\* Anywhere (all zones)** at the top to search the whole world. The zone map appears as the window background.
+Open the window with `/farm`, `/fp` or the minimap button. The zone box (top left) is a search drop-down: click it and pick a zone or **\* Anywhere (all zones)**, or skip it and just search an item to cover the whole world. The zone map appears as the window background.
 
 ![Choosing a zone](docs/screenshots/01-zone.png)
 
 ### 2. Choose the item
 
-Type in the search box to find the item or reagent. The button next to it narrows the list to **Herbs**, **Ore / mining**, **Skinning** or **Vendor-sold** items.
+Type in the search box above the map: matches appear in a drop-down (Enter picks the first one). You do not need to choose a zone first; without one the whole world is searched. The button next to the box narrows the matches to **Herbs**, **Ore / mining**, **Skinning**, **Vendor-sold**, **Favourites**, **Recent** or **Shopping list** items; with a category chosen, clicking the box lists them without typing.
 
 ![Choosing an item](docs/screenshots/02-item.png)
 
 ### 3. Read the results
 
-The middle column shows the zone map with every result on it and a list of results below it:
+The large map shows every result, plus the walking route of the selected area (a white loop starting at the green dot). Result buttons sit below it:
 
 - **blue**: vendors, nearest first (`Vendor: Name (67 yd)`)
 - **yellow**: drop areas (`D: Zone 5%`)
@@ -84,9 +90,20 @@ After you press **Navigate** to a drop or gathering area, a session is prepared 
 | Command | What it does |
 | --- | --- |
 | `/farm`, `/fp`, `/farmplanner` | Open or close the window |
+| `/farm <item name or link>` | Open the window on that item, searching the whole world |
+| `/farm go <item>` | No window: walk to the most efficient place for the item and prepare a session |
+| `/farm list [add\|remove\|clear] <item>` | Show or edit your shopping list |
+| `/farm plan` | Find the one zone that covers most of your list and walk you through the stops |
+| `/farm route <place>` | Fastest way to a town, flight point or zone (hearthstone, flight paths, boats, riding) and start it |
+| `/farm travel` | Open the Travel tab |
+| `/farm route debug` | Print what the travel planner sees: bind location, known teleports, node positions |
+| `/farm next` / `/farm endtrip` | Go to the next stop of a trip / cancel the trip |
+| `/farm fav <item>`, `/farm recent` | Toggle or list favourites, list recent items |
+| `/farm tooltip` | Turn the "farm here" line on item tooltips on or off |
+| `/farm help` | List the commands |
 | `/farm hud` | Show or hide the session HUD |
 | `/farm stop` | Stop the current session |
-| `/farm history` | Print your last 5 sessions |
+| `/farm history` | Open the session history window (`/farm history chat` prints the last 5 in chat) |
 | `/farm clear` | Remove map marks and the waypoint |
 | `/farm where` | Print your map id, coordinates and known spawn count (for checking data) |
 | `/farm debug` | Print what data FarmPlanner found (useful for bug reports) |
