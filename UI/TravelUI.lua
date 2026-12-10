@@ -73,9 +73,10 @@ function TU.Create(parent, hooks)
     end
   end
 
-  box:SetScript("OnTextChanged", function(self)
+  -- only typing changes the list of matches, not text the addon puts in the box itself
+  box:SetScript("OnTextChanged", function(self, userInput)
     hint:SetShown(self:GetText() == "")
-    if not suppress then showMatches() end
+    if userInput and not suppress then showMatches() end
   end)
 
   for i = 1, MAX_RESULTS do
@@ -87,12 +88,6 @@ function TU.Create(parent, hooks)
     b:SetScript("OnClick", function()
       local m = matches[i]
       if not m then return end
-      if p.mapShown then
-        -- in map mode a search result only chooses which zone map to show
-        p.mapZone = m.m
-        refreshMap()
-        return
-      end
       if p.mode == "hearth" then
         if not m.node then
           p.text:SetText("Pick a town or flight point (not a whole zone) as the hearthstone location.")
@@ -112,6 +107,11 @@ function TU.Create(parent, hooks)
       box:SetText(m.name)
       suppress = false
       renderResult(m)
+      -- with the pin map open, show the map of the place that was picked (its pin is the destination)
+      if p.mapShown then
+        p.mapZone = m.m
+        refreshMap()
+      end
     end)
     b:Hide()
     buttons[i] = b
@@ -331,14 +331,22 @@ function TU.Create(parent, hooks)
       m = (p.dest and p.dest.m) or pm
       p.mapZone = m
     end
-    local ok = m and p.mapArt:SetMap(m, MAP_W, MAP_H)
+    local art = p.mapArt
+    local ok = m and art:SetMap(m, MAP_W, MAP_H)
+    -- the map keeps its proportions, so shrink the frame and the clip to it (like the Farm tab preview)
+    local mw, mh = ok and art.w or MAP_W, ok and art.h or MAP_H
+    p.mapFrame:SetSize(mw + 4, mh + 4)
+    art.clip:SetSize(mw, mh)
+    if ok then
+      art.map:ClearAllPoints()
+      art.map:SetPoint("TOPLEFT", art.clip, "TOPLEFT", 0, 0)
+    end
     p.mapMsg:SetText(ok and "" or "No map art for this place. Search another zone on the left.")
     p.mapHint:SetText(string.format("Click the map to drop the pin in |cffffd100%s|r (click again to move it). Search a zone on the left for another map.",
       (m and FP.Data.ZoneName(m)) or "?"))
     p.destDot:Hide()
     p.meDot:Hide()
     if ok then
-      local art = p.mapArt
       if p.dest and p.dest.m == m then
         p.destDot:ClearAllPoints()
         p.destDot:SetPoint("CENTER", art.map, "TOPLEFT", p.dest.x * art.w, -p.dest.y * art.h)
@@ -414,6 +422,9 @@ function TU.Create(parent, hooks)
     FP.Journey.Stop()
     FP.Map.Clear()
   end)
+
+  -- exposed for tests
+  p.searchBox, p.matchButtons = box, buttons
 
   function p:SetDestination(dest)
     suppress = true
