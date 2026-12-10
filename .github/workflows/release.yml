@@ -24,5 +24,10 @@ jobs:
             test -s "Data/$f.lua" || { echo "Data/$f.lua is missing"; exit 1; }
           done
 
+      - name: Run the tests
+        run: |
+          python3 -m pip install lupa
+          python3 tests/run.py
+
       - name: Package
         uses: BigWigsMods/packager@v2

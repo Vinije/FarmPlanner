@@ -89,10 +89,10 @@ function Map.DrawRoute(host, area, W, H, visible)
     if i <= n then
       if not ln then
         ln = host.routeFrame:CreateLine(nil, "OVERLAY")
-        ln:SetThickness(2)
-        ln:SetColorTexture(1, 1, 1, 0.85)
         host.lines[i] = ln
       end
+      ln:SetThickness(FP.RouteView.Width())
+      ln:SetColorTexture(FP.RouteView.Color())
       local a, b = route[i], route[i % n + 1]
       ln:SetStartPoint("TOPLEFT", host, a.x * W, -a.y * H)
       ln:SetEndPoint("TOPLEFT", host, b.x * W, -b.y * H)
@@ -115,7 +115,7 @@ local function layout()
   local shown = currentMapId()
   local drawable = shown ~= nil and W > 0 and H > 0
   local sel = state.areas[state.selected]
-  Map.DrawRoute(overlay, sel, W, H, drawable and sel ~= nil and sel.mapId == shown)
+  Map.DrawRoute(overlay, sel, W, H, drawable and sel ~= nil and sel.mapId == shown and FP.RouteView.Settings().world)
   for i = 1, math.max(#overlay.regions, #state.areas) do
     local a = state.areas[i]
     if drawable and a and a.mapId == shown then
@@ -124,19 +124,10 @@ local function layout()
       r:ClearAllPoints()
       r:SetSize(2 * a.rx * W, 2 * a.ry * H)
       r:SetPoint("CENTER", overlay, "TOPLEFT", a.x * W, -a.y * H)
-      if selected then
-        r.edge:SetVertexColor(0.1, 1, 0.3, 0.55)
-        r.fill:SetVertexColor(0.1, 0.9, 0.3, 0.30)
-      elseif a.kind == "gather" then
-        r.edge:SetVertexColor(0.8, 0.4, 1, 0.55)
-        r.fill:SetVertexColor(0.7, 0.3, 1, 0.30)
-      elseif a.kind == "vendor" then
-        r.edge:SetVertexColor(0.3, 0.7, 1, 0.55)
-        r.fill:SetVertexColor(0.2, 0.5, 1, 0.30)
-      else
-        r.edge:SetVertexColor(1, 0.8, 0.1, 0.40)
-        r.fill:SetVertexColor(1, 0.7, 0.1, 0.18)
-      end
+      local er, eg, eb, fr, fg, fb, fillA, edgeA, labels = FP.RouteView.AreaStyle(a, selected, false)
+      r.edge:SetVertexColor(er, eg, eb, edgeA)
+      r.fill:SetVertexColor(fr, fg, fb, fillA)
+      r.label:SetShown(labels)
       r.label:SetText(a.label or a.btn or string.format("#%d  %.1f%%", i, a.chance * 100))
       r:Show()
     elseif overlay.regions[i] then
@@ -158,6 +149,15 @@ end)
 -- Marks the areas on the world map (visible whenever that zone's map is displayed).
 function Map.SetAreas(mapId, areas, selected)
   state.mapId, state.areas, state.selected = mapId, areas or {}, selected or 1
+  layout()
+end
+
+-- The selected area (its route is what the minimap shows), or nil.
+function Map.Selected()
+  return state.areas[state.selected]
+end
+
+function Map.Refresh()
   layout()
 end
 

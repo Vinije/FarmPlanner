@@ -151,7 +151,7 @@ function Data.GetMobInfo(npc)
 
   local lname = Data.GetNpcName(npc):lower()
   local meta = lookup(_G.LootTooltipRetailNpcMeta, npc)
-  local mine = _G.FarmPlannerDB and lookup(_G.FarmPlannerDB.npc, npc)
+  local mine = lookup(FP.DB.Get().npc, npc)
 
   local level = tonumber(mine and mine.level) or tonumber(type(meta) == "table" and meta.level) or nil
   if level and level <= 0 then level = nil end
@@ -228,9 +228,7 @@ function Data.Record(unit)
   local class = UnitClassification(unit)
   if (issecretvalue and (issecretvalue(level) or issecretvalue(ctype) or issecretvalue(class))) then return end
 
-  local db = _G.FarmPlannerDB
-  if not db then return end
-  db.npc = db.npc or {}
+  local db = FP.DB.Get()
   local rec = db.npc[id] or {}
   db.npc[id] = rec
   if type(level) == "number" and level > 0 then rec.level = level end
@@ -415,14 +413,12 @@ Data.CATEGORIES = {
   { key = "vendor", text = "Vendor-sold" },
   { key = "fav", text = "Favourites" },
   { key = "recent", text = "Recent" },
-  { key = "list", text = "Shopping list" },
 }
 
 function Data.InCategory(itemId, key)
   if not key then return true end
   if key == "fav" then return FP.Plan.IsFavorite(itemId) end
   if key == "recent" then return FP.Plan.IsRecent(itemId) end
-  if key == "list" then return FP.Plan.ListHas(itemId) end
   if key == "vendor" then
     return FP.VendorData ~= nil and FP.VendorData.items[itemId] ~= nil
   end

@@ -16,9 +16,10 @@ local COLS = {
   { key = "gold", title = "Gold (loot + items)", width = 140 },
 }
 local frame
+local selected   -- the session table that is selected
 
 local function sessions()
-  return (_G.FarmPlannerDB and _G.FarmPlannerDB.sessions) or {}
+  return FP.DB.Get().sessions
 end
 
 local function perHour(total, secs)
@@ -88,7 +89,7 @@ local function build()
 
   local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
   scroll:SetPoint("TOPLEFT", 10, -62)
-  scroll:SetSize(712, 336)
+  scroll:SetSize(712, 310)
   local content = CreateFrame("Frame", nil, scroll)
   content:SetSize(712, 1)
   scroll:SetScrollChild(content)
@@ -97,6 +98,30 @@ local function build()
   f.empty = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
   f.empty:SetPoint("CENTER", 0, 20)
   f.empty:SetText("No sessions yet. Navigate to a farming area; the session is saved when you stop it.")
+
+  f.showButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.showButton:SetSize(150, 22)
+  f.showButton:SetPoint("BOTTOMLEFT", 14, 40)
+  f.showButton:SetText("Show in main view")
+  f.showButton:SetScript("OnClick", function()
+    if selected then FP.UI.ShowSession(selected) end
+  end)
+  f.navButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.navButton:SetSize(150, 22)
+  f.navButton:SetPoint("LEFT", f.showButton, "RIGHT", 6, 0)
+  f.navButton:SetText("Navigate there")
+  f.navButton:SetScript("OnClick", function()
+    if selected then FP.UI.NavigateSession(selected) end
+  end)
+  f.navButton:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Sessions recorded before this feature have no saved position and can only be shown by zone.", 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  f.navButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.hint:SetPoint("LEFT", f.navButton, "RIGHT", 10, 0)
+  f.hint:SetText("Click a session to see where it happened.")
 
   f.totals = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   f.totals:SetPoint("BOTTOMLEFT", 16, 16)
@@ -107,8 +132,18 @@ end
 local function getRow(i)
   local row = frame.rows[i]
   if row then return row end
-  row = CreateFrame("Frame", nil, frame.content)
+  row = CreateFrame("Button", nil, frame.content)
   row:SetSize(712, ROW_H)
+  row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+  row.sel = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+  row.sel:SetAllPoints()
+  row.sel:SetColorTexture(0.2, 0.6, 1, 0.35)
+  row.sel:Hide()
+  row:SetScript("OnClick", function(self)
+    selected = self.session
+    H.RefreshSelection()
+    FP.UI.ShowSession(self.session)
+  end)
   row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
   row.bg = row:CreateTexture(nil, "BACKGROUND")
   row.bg:SetAllPoints()
@@ -128,6 +163,15 @@ local function getRow(i)
   return row
 end
 
+function H.RefreshSelection()
+  if not frame then return end
+  for _, row in ipairs(frame.rows) do
+    row.sel:SetShown(row.session ~= nil and row.session == selected and row:IsShown())
+  end
+  frame.navButton:SetEnabled(selected ~= nil and selected.area ~= nil)
+  frame.showButton:SetEnabled(selected ~= nil)
+end
+
 function H.Refresh()
   if not frame then return end
   local list = sessions()
@@ -138,6 +182,7 @@ function H.Refresh()
     local s = list[n - i + 1]
     local row = getRow(i)
     fillRow(row, s)
+    row.session = s
     row:Show()
     secs = secs + (s.secs or 0)
     drops = drops + (s.target or 0)
@@ -147,6 +192,10 @@ function H.Refresh()
   for i = n + 1, #frame.rows do frame.rows[i]:Hide() end
   frame.content:SetHeight(math.max(n * ROW_H, 1))
   frame.empty:SetShown(n == 0)
+  local found = false
+  for i = 1, n do if list[i] == selected then found = true end end
+  if not found then selected = nil end
+  H.RefreshSelection()
   if n == 0 then
     frame.totals:SetText("")
   else

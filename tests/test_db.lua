@@ -1,0 +1,48 @@
+-- Saved variables: defaults and migrations.
+dofile(ROOT .. "/tests/boot.lua")
+local DB = FP.DB
+
+print("db")
+
+test("a fresh profile gets every table and the current version", function()
+  _G.FarmPlannerDB = nil
+  DB.Reset()
+  local d = DB.Get()
+  eq(d.dbVersion, 2)
+  for _, name in ipairs({ "sessions", "favorites", "recent", "filter", "taxi", "route", "travel", "npc" }) do
+    eq(type(d[name]), "table", name)
+  end
+end)
+
+test("existing data is kept", function()
+  _G.FarmPlannerDB = { sessions = { { itemId = 1 } }, lastItem = 42 }
+  DB.Reset()
+  local d = DB.Get()
+  eq(#d.sessions, 1)
+  eq(d.lastItem, 42)
+  eq(d.dbVersion, 2)
+end)
+
+test("a section gets defaults only for missing keys", function()
+  _G.FarmPlannerDB = { route = { dots = false } }
+  DB.Reset()
+  local s = DB.Section("route", { dots = true, width = 2 })
+  eq(s.dots, false, "an existing value wins over the default")
+  eq(s.width, 2, "a missing value takes the default")
+end)
+
+test("old data from before versioning is upgraded in place", function()
+  _G.FarmPlannerDB = { sessions = {} }   -- no dbVersion: what every profile looked like before DB.lua
+  DB.Reset()
+  eq(DB.Get().dbVersion, 2)
+end)
+
+test("the removed shopping list is deleted from old profiles", function()
+  _G.FarmPlannerDB = { dbVersion = 1, needs = { 4306 } }
+  DB.Reset()
+  eq(DB.Get().needs, nil)
+  eq(DB.Get().dbVersion, 2)
+end)
+
+local passed, failed = test_summary()
+if failed > 0 then error(failed .. " test(s) failed") end

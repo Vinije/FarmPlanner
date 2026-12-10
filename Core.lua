@@ -42,9 +42,9 @@ SlashCmdList["FARMPLANNER"] = function(raw)
     FP.Session.PrintHistory(5)
   elseif msg == "help" then
     local say = function(s) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. s) end
-    say("/farm  open the window;  /farm <item name or link>  search an item worldwide;  /farm go <item>  walk to the best spot")
-    say("/farm list [add|remove|clear] <item>, /farm plan  shopping list and best-zone trip;  /farm next  next stop")
-    say("/farm route <place>  fastest way there;  /farm travel  open the Travel tab;  /farm fav <item>, /farm recent, /farm tooltip, /farm hud, /farm stop, /farm history, /farm clear")
+    say("/farm  open the window;  /farm <item name or link>  search an item worldwide;  /farm go <item>  guide me to the best spot")
+    say("/farm journey  show or hide the journey on screen;  /farm next, /farm back  move between steps;  /farm stopjourney  cancel it;  /farm start  start a session now")
+    say("/farm route <place>  fastest way there;  /farm travel  open the Travel tab;  /farm minimap  route display settings;  /farm fav <item>, /farm recent, /farm tooltip, /farm hud, /farm stop, /farm history, /farm clear")
   else
     FP.Plan.Search(raw)
   end
@@ -61,7 +61,7 @@ local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, _, name)
   if name ~= ADDON then return end
-  _G.FarmPlannerDB = _G.FarmPlannerDB or {}
+  FP.DB.Get()
   self:UnregisterEvent("ADDON_LOADED")
 
   -- Build the big lookup tables in small slices shortly after login, so the first /farm is instant.
@@ -77,7 +77,7 @@ loader:SetScript("OnEvent", function(self, _, name)
           FP.Jobs.Yield()
         end
         FP.Data.GetAllItems()
-      end)
+      end, "Preparing item data...")
     end)
   end
 
@@ -102,7 +102,8 @@ loader:SetScript("OnEvent", function(self, _, name)
         tt:AddLine("Right-click: clear map marks", 1, 1, 1)
       end,
     })
-    _G.FarmPlannerDB.minimap = _G.FarmPlannerDB.minimap or {}
-    icon:Register("FarmPlanner", obj, _G.FarmPlannerDB.minimap)
+    local d = FP.DB.Get()
+    d.minimap = d.minimap or {}
+    icon:Register("FarmPlanner", obj, d.minimap)
   end
 end)

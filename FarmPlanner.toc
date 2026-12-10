@@ -1,14 +1,22 @@
 ## Interface: 16001
 ## Title: FarmPlanner
 ## Notes: Pick a zone and an item, see where it is most likely to drop, mark the area on the map and navigate there.
-## Author: vacla
+## Author: Vinitskej
 ## Version: @project-version@
 ## OptionalDeps: LootInsight, TomTom, OneForAll, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
 ## SavedVariables: FarmPlannerDB
 ## IconTexture: Interface\Icons\INV_Misc_Map_01
+## X-Curse-Project-ID: 1866222
 
 embeds.xml
+
+# core services
 Jobs.lua
+Spinner.lua
+DB.lua
+Compat.lua
+
+# data and game logic
 Data\MobLevels.lua
 Data\VendorData.lua
 Data\GatherData.lua
@@ -21,10 +29,28 @@ Planner.lua
 Plan.lua
 TravelData.lua
 Travel.lua
-TravelUI.lua
+Journey.lua
+
+# world map, route display, sessions
 MapArt.lua
 Map.lua
+RouteView.lua
 Session.lua
-History.lua
+
+# user interface (UI\ pieces first, the window UI.lua last)
+UI\State.lua
+UI\Layout.lua
+UI\Widgets.lua
+UI\Format.lua
+UI\Details.lua
+UI\Preview.lua
+UI\Search.lua
+UI\Filters.lua
+UI\Results.lua
+UI\TravelUI.lua
+UI\JourneyHud.lua
+UI\Settings.lua
+UI\History.lua
 UI.lua
+
 Core.lua

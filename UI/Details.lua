@@ -1,0 +1,176 @@
+local ADDON, FP = ...
+
+-- The text of the Details panel and the summary line above it. Pure functions of the UI state: they build
+-- strings and touch no widgets, so they are easy to change (and to test).
+local D = {}
+FP.Details = D
+
+local Planner, F = FP.Planner, FP.UIFormat
+
+local function vendorLines(a)
+  local side = a.vendor.side == "a" and "Alliance only" or a.vendor.side == "h" and "Horde only" or nil
+  local lines = {
+    string.format("|cff4db3ffVendor|r  |cffffffff%s|r", a.vendor.name),
+    string.format("%s  (%.1f, %.1f)", F.ZoneName(a), a.x * 100, a.y * 100),
+    "Distance: " .. F.Distance(a.distance),
+  }
+  if side then lines[#lines + 1] = "|cff9d9d9d" .. side .. "|r" end
+  return lines
+end
+
+-- Estimated yield, route and warnings for a drop or gather area.
+local function efficiencyLines(state, a)
+  local lines = {
+    string.format("Estimated yield: |cff40ff40~%.0f per hour|r (about %.0f kills/h, %d spawns in the area)",
+      a.perHour or 0, a.killsPerHour or 0, a.spawns or 0),
+  }
+  local measured, n = Planner.Measured(state.item and state.item.id, a.mapId)
+  if measured then
+    lines[#lines + 1] = string.format("|cff40c0ffYou measured ~%.0f/h here|r (%d session%s)", measured, n, n == 1 and "" or "s")
+  end
+  if a.route and #a.route > 1 then
+    lines[#lines + 1] = string.format("Route: loop of %d stops through the spawns (shown on the world map).", #a.route)
+  end
+  for _, w in ipairs(Planner.Danger(a, FP.Compat.PlayerLevel())) do
+    lines[#lines + 1] = "|cffff6040Warning:|r " .. w
+  end
+  lines[#lines + 1] = ""
+  return lines
+end
+
+local function dropLines(state, a)
+  local lines = efficiencyLines(state, a)
+  local more = {
+    string.format("Chance per kill in this area: |cff40ff40%s|r", F.Chance(a.chance)),
+    string.format("%d spawn points, about |cffffffff%.1f|r drops if each is killed once", a.spawns, a.score),
+    a.trusted and "|cff9d9d9dBased on kills recorded by LootInsight.|r"
+      or "|cffff8040Estimate only - few or no recorded kills yet.|r",
+    "",
+    "|cffffd100Mobs here:|r",
+  }
+  for _, l in ipairs(more) do lines[#lines + 1] = l end
+  for i = 1, math.min(#a.npcs, 4) do
+    local n = a.npcs[i]
+    local tags = { F.Level(n) }
+    if n.elite then tags[#tags + 1] = "elite" end
+    if n.ctype then tags[#tags + 1] = n.ctype end
+    if n.caster then tags[#tags + 1] = "caster" elseif n.ranged then tags[#tags + 1] = "ranged" end
+    local pct
+    if n.basis == "unverified" then
+      pct = "|cffff8040unverified, likely a world drop|r"
+    elseif n.basis == "database" then
+      pct = "~" .. F.Chance(n.p) .. " |cff9d9d9d(database)|r"
+    else
+      pct = F.Chance(n.p)
+    end
+    lines[#lines + 1] = string.format("%s x%d  %s |cff9d9d9d(%d/%d)|r\n   |cff7f9fbf%s|r",
+      n.name, n.count, pct, n.hits, n.kills, table.concat(tags, ", "))
+  end
+  if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
+  return lines
+end
+
+local function gatherLines(state, a)
+  local lines = efficiencyLines(state, a)
+  local more = {
+    string.format("|cffcc66ffGathering area|r  %s", a.zoneName or F.ZoneName(a)),
+    string.format("%d points in this area (about %.1f expected yield)", a.spawns, a.score),
+    "",
+    "|cffffd100Sources here:|r",
+  }
+  for _, l in ipairs(more) do lines[#lines + 1] = l end
+  for i = 1, math.min(#a.npcs, 4) do
+    local n = a.npcs[i]
+    local extra = n.label == "skin" and (", " .. F.Level(n) .. (n.elite and ", elite" or "")) or ""
+    lines[#lines + 1] = string.format("%s x%d  |cff7f9fbf(%s%s)|r", n.name, n.count, n.label or "node", extra)
+  end
+  if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "|cff9d9d9dNode positions come from Forever Item Finder data.|r"
+  return lines
+end
+
+-- Details of a saved session shown as an area.
+local function sessionLines(a)
+  local s, S = a.session, FP.Session
+  local gold = (s.money or 0) + (s.itemValue or 0)
+  local hours = (s.secs or 0) / 3600
+  local function rate(v) return hours > 0 and (v or 0) / hours or 0 end
+  return {
+    "|cffff8030Saved session|r  " .. (s.at and s.at > 0 and date("%Y-%m-%d %H:%M", s.at) or "?"),
+    string.format("%s in %s", s.itemName or "?", F.ZoneName(a)),
+    "Time: " .. S.FormatTime(s.secs),
+    string.format("Drops: |cff40ff40%d|r  (%.1f/h)", s.target or 0, rate(s.target)),
+    string.format("XP: %d  (%d/h)", s.xp or 0, rate(s.xp)),
+    "Gold: " .. S.FormatMoney(gold) .. "  (" .. S.FormatMoney(rate(gold)) .. "/h)",
+    "",
+    "|cff9d9d9dThis is where you farmed. The other buttons are the current best areas for the same item.|r",
+  }
+end
+
+-- A short written recommendation for the selected item.
+local function suggestionLines(state, a)
+  local lines = { "", "|cffffd100Suggestion|r" }
+  if a and a.kind == "drop" or (a and not a.kind) then
+    local lo, hi = Planner.LevelRange(a)
+    lines[#lines + 1] = "This area: " .. F.LevelAdvice(lo, hi) .. "."
+  elseif a and a.kind == "gather" then
+    lines[#lines + 1] = "Nodes do not scale with level; go there when the area is safe for you."
+  end
+  local radius = Planner.RADII[state.radiusIdx].value
+  local best = state.item and Planner.SuggestCached(state.item.id, radius)
+  if state.item and best == nil then
+    lines[#lines + 1] = "|cff9d9d9dLooking for the best drop spot...|r"
+  elseif best then
+    local top = best.area.npcs[1]
+    lines[#lines + 1] = string.format("Best drop spot overall: %s (%s per kill, mostly %s), %s.",
+      best.zone.name, F.Chance(best.area.chance), top and top.name or "?", F.LevelAdvice(best.lo, best.hi))
+  end
+  return lines
+end
+
+-- The line above the details: what is being looked at.
+function D.Summary(state)
+  local zoneName = state.zone and state.zone.name or "-"
+  local itemName = state.item and state.item.name or nil
+  if not state.zone and not itemName then
+    return "Search an item above, or pick a zone, to see where to go."
+  elseif not itemName then
+    return zoneName .. "\nNow pick the item you want."
+  elseif state.zone and state.zone.id == 0 or not state.zone then
+    return string.format("|cffffd100%s|r - vendors, drops and gathering", itemName)
+  end
+  return string.format("|cffffd100%s|r in |cffffd100%s|r", itemName, zoneName)
+end
+
+-- The full text of the details panel for the selected area `a` (nil when there is none).
+function D.Text(state, a)
+  if not (state.item and state.item.name) then return "" end
+  local anywhere = state.zone ~= nil and state.zone.id == 0
+  if not a and state.result and state.result.pending then
+    return "|cff9d9d9dSearching drops and gathering spots...|r"
+  end
+  if not a then
+    return anywhere and "|cffff8080No known vendor, drop or gathering source for this item.|r"
+      or "|cffff8080Nothing in this zone matches: no mob drop, node or vendor for this item (check your filters).|r"
+  end
+
+  local lines
+  if a.kind == "vendor" then lines = vendorLines(a)
+  elseif a.kind == "gather" then lines = gatherLines(state, a)
+  elseif a.kind == "session" then lines = sessionLines(a)
+  else lines = dropLines(state, a) end
+  for _, l in ipairs(suggestionLines(state, a)) do lines[#lines + 1] = l end
+  if a.kind ~= "vendor" then
+    lines[#lines + 1] = ""
+    for _, l in ipairs(FP.Plan.CompareLines(state.item.id, a)) do lines[#lines + 1] = l end
+  end
+  lines[#lines + 1] = ""
+  if state.result.pending then
+    lines[#lines + 1] = "|cff9d9d9dStill searching drops and gathering spots...|r"
+  else
+    lines[#lines + 1] = string.format("|cff9d9d9d%d vendor(s), %d drop, %d gathering area(s). Click a button above.|r",
+      state.result.vendors or 0, state.result.drops or 0, state.result.gathers or 0)
+  end
+  return table.concat(lines, "\n")
+end

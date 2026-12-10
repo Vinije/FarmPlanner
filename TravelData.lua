@@ -77,7 +77,38 @@ dock|H|Tirisfal Glades|Undercity zeppelin tower|60.7|58.7
 dock|H|Stranglethorn Vale|Grom'gol zeppelin tower|31.2|29.5
 dock|A|Stormwind City|Deeprun Tram (Stormwind)|66.0|9.0
 dock|A|Ironforge|Deeprun Tram (Ironforge)|76.5|51.2
-]=],
+dungeon|A|Ironforge|The Hall of Thanes (dungeon 13-18)|42.0|55.0
+dungeon|N|Tirisfal Glades|Ruins of Lordaeron (dungeon 15-20)|65.0|70.0
+dungeon|N|Wetlands|Excavation Site: Wetlands (dungeon 24-29)|47.8|56.3
+dungeon|N|Alterac Mountains|City of Dalaran (dungeon 28-33)|8.0|61.2
+dungeon|N|Stranglethorn Vale|The Drowned City (dungeon 35-40)|21.5|27.8
+dungeon|N|Riverglades|Krol'dok Stronghold (dungeon 40-45)|39.0|39.0
+dungeon|N|Dustwallow Marsh|Alcaz Prison (dungeon 48-53)|75.0|15.0
+dungeon|N|Azshara|Blackmaw Hold (dungeon 55-60)|39.0|33.1
+dungeon|N|Un'Goro Crater|The Shaper's Terrace (dungeon 58-60)|53.0|7.0
+dungeon|N|Orgrimmar|Ragefire Chasm (dungeon 13-18)|52.0|49.0
+dungeon|N|The Barrens|Wailing Caverns (dungeon 15-25)|45.5|35.5
+dungeon|N|Westfall|The Deadmines (dungeon 18-23)|42.4|70.4
+dungeon|N|Silverpine Forest|Shadowfang Keep (dungeon 22-30)|42.6|66.6
+dungeon|A|Stormwind City|The Stockade (dungeon 22-30)|41.0|57.0
+dungeon|N|Ashenvale|Blackfathom Deeps (dungeon 24-32)|13.4|12.8
+dungeon|N|Tirisfal Glades|Scarlet Monastery (dungeon 28-45)|83.5|32.0
+dungeon|N|Dun Morogh|Gnomeregan (dungeon 29-38)|30.5|36.3
+dungeon|N|The Barrens|Razorfen Kraul (dungeon 30-40)|42.6|88.5
+dungeon|N|The Barrens|Razorfen Downs (dungeon 37-46)|50.0|92.0
+dungeon|N|Badlands|Uldaman (dungeon 42-52)|42.6|10.8
+dungeon|N|Tanaris|Zul'Farrak (dungeon 44-54)|39.5|21.3
+dungeon|N|Desolace|Maraudon (dungeon 45-57)|29.5|57.8
+dungeon|N|Swamp of Sorrows|The Temple of Atal'Hakkar (dungeon 50-60)|69.6|53.2
+dungeon|N|Searing Gorge|Blackrock Mountain: Depths, Spire (dungeon 52-60)|35.2|84.2
+dungeon|N|Feralas|Dire Maul (dungeon 58-60)|58.9|41.5
+dungeon|N|Western Plaguelands|Scholomance (dungeon 58-60)|69.8|76.0
+dungeon|N|Eastern Plaguelands|Stratholme (dungeon 58-60)|31.3|15.7
+dungeon|N|Dustwallow Marsh|Onyxia's Lair (raid 60)|52.0|76.0
+dungeon|N|Azshara|Barrow Deeps: Blackmaw Hold entrance (raid 60)|38.4|32.6
+dungeon|N|Mount Hyjal|Hyjal Summit (raid 60, near the Summit of Eternity)|68.6|44.1
+fp|N|Mount Hyjal|Tainted Foothills|55.1|82.5
+fp|N|Mount Hyjal|Summit of Eternity|68.6|44.1]=],
   links = [=[
 boat|Menethil Harbor docks|Auberdine docks|330|A
 boat|Menethil Harbor docks|Theramore docks|330|A

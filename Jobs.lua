@@ -20,10 +20,25 @@ function J.Yield()
   if inJob and clock() - sliceStart > BUDGET_MS then coroutine.yield() end
 end
 
-function J.Run(fn)
-  local job = { co = coroutine.create(fn), cancelled = false }
+function J.Run(fn, label)
+  local job = { co = coroutine.create(fn), cancelled = false, label = label }
   queue[#queue + 1] = job
   return job
+end
+
+-- Number of running jobs and the label of the first one that has one (for a spinner in the UI).
+function J.Count()
+  local n = 0
+  for _, job in ipairs(queue) do
+    if not job.cancelled then n = n + 1 end
+  end
+  return n
+end
+
+function J.Label()
+  for _, job in ipairs(queue) do
+    if not job.cancelled and job.label then return job.label end
+  end
 end
 
 function J.Cancel(job)

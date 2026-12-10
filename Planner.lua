@@ -357,7 +357,7 @@ function Planner.FindAnywhereAsync(itemId, radius, filter, onUpdate)
   handle = FP.Jobs.Run(function()
     local res = Planner.FindAnywhere(itemId, radius, filter)
     if not handle.cancelled then onUpdate(res) end
-  end)
+  end, "Searching the whole world...")
   return handle
 end
 -- Everything for one zone: its best drop areas, gathering areas and the vendors that stand in it.
@@ -434,7 +434,7 @@ function Planner.SuggestAsync(itemId, radius, onDone)
   handle = FP.Jobs.Run(function()
     Planner.Suggest(itemId, radius)
     if not handle.cancelled then onDone() end
-  end)
+  end, "Finding the best drop spot...")
   return handle
 end
 
@@ -462,7 +462,7 @@ end
 -- Items per hour you actually measured for this item on this map, from saved sessions of 5+ minutes:
 -- perHour, sessions, seconds (nil when there is no usable session).
 function Planner.Measured(itemId, mapId)
-  local sessions = _G.FarmPlannerDB and _G.FarmPlannerDB.sessions
+  local sessions = FP.DB.Get().sessions
   if not sessions then return nil end
   local secs, count, n = 0, 0, 0
   for _, s in ipairs(sessions) do

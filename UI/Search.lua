@@ -1,0 +1,245 @@
+local ADDON, FP = ...
+
+-- The two search drop-downs (zone and item) and what happens when one is picked: which items match, opening
+-- and closing the lists, and restoring the choice. Everything here reads and writes UI.state / UI.search.
+local UI, L, W = FP.UI, FP.Layout, FP.Widgets
+local Data = FP.Data
+local state, S, ANYWHERE = UI.state, UI.search, UI.ANYWHERE
+
+local QUESTION_MARK = 134400
+
+local function db() return FP.DB.Get() end
+
+-- Items the search can list for a zone (every known item for "Anywhere").
+function UI.ZoneItems(zone)
+  if zone.id == 0 then return Data.GetAllItems() end
+  return Data.GetZoneItems(zone.id, state.filter)
+end
+
+-- With no zone chosen the search covers every item in the world; when the chosen zone has no match,
+-- the search widens to the world; picking such an item switches the zone to Anywhere.
+local function filteredItems()
+  local catKey = Data.CATEGORIES[state.catIdx].key
+  local function collect(list)
+    local out = {}
+    for _, it in ipairs(list) do
+      if W.Matches(it.name, S.itemFilter) and Data.InCategory(it.id, catKey) then out[#out + 1] = it end
+    end
+    return out
+  end
+  local zone = state.zone or ANYWHERE
+  local out = collect(UI.ZoneItems(zone))
+  if #out == 0 and zone.id ~= 0 then
+    out = collect(Data.GetAllItems())
+    return out, #out > 0
+  end
+  return out, false
+end
+
+local function itemInZone(zone, itemId)
+  if not zone or zone.id == 0 then return true end
+  for _, it in ipairs(UI.ZoneItems(zone)) do
+    if it.id == itemId then return true end
+  end
+  return false
+end
+
+-- The item list is only a drop-down under the search box: shown while typing or browsing a category.
+function UI.RefreshItems()
+  local f = UI.frame
+  f.itemList.selected = state.item and state.item.id or nil
+  local show = S.itemOpen and (S.itemFilter ~= "" or state.catIdx ~= 1)
+  if show then
+    local data = filteredItems()
+    f.itemList:SetData(data)
+    f.dropdownEmpty:SetShown(#data == 0)
+    f.dropdown:Show()
+  else
+    f.dropdown:Hide()
+  end
+end
+
+-- The zone list is a drop-down too: it opens when the zone box is clicked or typed in.
+function UI.RefreshZoneDrop()
+  local f = UI.frame
+  if S.zoneOpen then
+    local out = {}
+    for _, z in ipairs(S.zones) do
+      if W.Matches(z.name, S.zoneFilter) then out[#out + 1] = z end
+    end
+    f.zoneList.selected = state.zone and state.zone.id or nil
+    f.zoneList:SetData(out)
+    f.zoneDrop:Show()
+  else
+    f.zoneDrop:Hide()
+  end
+end
+
+-- Shows a zone's name in the zone box without that counting as typing.
+function UI.SetZoneText(zone)
+  S.suppress = true
+  UI.frame.zoneSearch:SetText(zone and zone.name or "")
+  S.suppress = false
+end
+
+-- Shows an item's name (or nothing) in the item box without that counting as typing.
+function UI.SetItemText(text)
+  S.suppress = true
+  UI.frame.itemSearch:SetText(text or "")
+  S.suppress = false
+end
+
+function UI.HideDropdown()
+  S.itemOpen = false
+  S.zoneOpen = false
+  local f = UI.frame
+  if f then
+    f.dropdown:Hide()
+    f.zoneDrop:Hide()
+    if f.catDropdown then f.catDropdown:Close() end
+  end
+end
+
+function UI.SelectItem(item)
+  state.item = item
+  if item and (not state.zone or not itemInZone(state.zone, item.id)) then
+    state.zone = ANYWHERE
+    UI.SetZoneText(ANYWHERE)
+    db().lastZone = ANYWHERE.id
+  end
+  S.itemFilter = ""
+  UI.SetItemText(item and item.name or "")
+  UI.HideDropdown()
+  db().lastItem = item and item.id or nil
+  if item then FP.Plan.AddRecent(item.id) end
+  UI.Recompute()
+end
+
+function UI.SelectZone(zone)
+  state.zone = zone
+  state.item = nil
+  S.zoneFilter = ""
+  UI.SetZoneText(zone)
+  UI.HideDropdown()
+  db().lastZone = zone and zone.id or nil
+  UI.SetItemText("")
+  S.itemFilter = ""
+  UI.RefreshItems()
+  UI.Recompute()
+end
+
+-- Builds the zone box, item box, category button and the two drop-down panels on the window f.
+function UI.BuildSearch(f)
+  -- ----- zone ------------------------------------------------------------------------------------------
+  f.zoneSearch = W.SearchBox(f, L.ZONE_X, L.SEARCH_Y, L.ZONE_W, function(text)
+    if S.suppress then return end
+    S.zoneFilter = text
+    S.zoneOpen = true
+    S.itemOpen = false
+    f.dropdown:Hide()
+    UI.RefreshZoneDrop()
+  end)
+  f.zoneSearch:HookScript("OnEditFocusGained", function(self)
+    self:HighlightText()
+    S.zoneFilter = ""
+    S.zoneOpen = true
+    f.dropdown:Hide()
+    UI.RefreshZoneDrop()
+  end)
+  f.zoneSearch:HookScript("OnEditFocusLost", function()
+    FP.Compat.After(0.3, function()
+      if not f.zoneDrop:IsMouseOver() and not f.zoneSearch:HasFocus() then
+        S.zoneOpen = false
+        f.zoneDrop:Hide()
+        UI.SetZoneText(state.zone)
+      end
+    end)
+  end)
+  f.zoneSearch:HookScript("OnEscapePressed", function()
+    S.zoneOpen = false
+    f.zoneDrop:Hide()
+    UI.SetZoneText(state.zone)
+  end)
+  f.zoneSearch:HookScript("OnEnterPressed", function()
+    local first = f.zoneDrop:IsShown() and f.zoneList.data[1]
+    if first then UI.SelectZone(first) end
+  end)
+  f.zoneDrop = W.Popup(f, L.ZONE_DROP_W, L.DROP_H, L.ZONE_DROP_X, L.DROPDOWN_Y)
+  f.zoneList = W.List(f.zoneDrop, 4, -4, L.ZONE_DROP_W, L.DROP_H - 8, false, UI.SelectZone)
+  f.zoneList.render = function(row, d)
+    row.text:SetText(d.name)
+    row.text:SetTextColor(1, 1, 1)
+  end
+
+  -- ----- item ------------------------------------------------------------------------------------------
+  f.itemSearch = W.SearchBox(f, L.ITEM_X, L.SEARCH_Y, L.ITEM_W, function(text)
+    if S.suppress then return end
+    S.itemFilter = text
+    S.itemOpen = true
+    S.zoneOpen = false
+    f.zoneDrop:Hide()
+    UI.RefreshItems()
+  end)
+  f.itemSearch:HookScript("OnEditFocusGained", function(self)
+    self:HighlightText()
+    S.itemOpen = true
+    S.zoneOpen = false
+    f.zoneDrop:Hide()
+    UI.RefreshItems()
+  end)
+  f.itemSearch:HookScript("OnEditFocusLost", function()
+    FP.Compat.After(0.3, function()
+      if not f.dropdown:IsMouseOver() and not f.itemSearch:HasFocus() then UI.HideDropdown() end
+    end)
+  end)
+  f.itemSearch:HookScript("OnEscapePressed", UI.HideDropdown)
+  f.itemSearch:HookScript("OnEnterPressed", function()
+    -- Enter picks the first match
+    local first = f.dropdown:IsShown() and f.itemList.data[1]
+    if first then UI.SelectItem(first) end
+  end)
+
+  -- what kind of items to list: everything, herbs, ore, skinning, vendor-sold, favourites, recent
+  f.catDropdown = W.Dropdown(f, L.CAT_X, L.CAT_Y, L.CAT_W, Data.CATEGORIES, function(i)
+    state.catIdx = i
+    db().catIdx = i
+    S.itemOpen = true
+    S.zoneOpen = false
+    f.zoneDrop:Hide()
+    UI.RefreshItems()
+  end, "Only list items of one kind: herbs, ore, skinning, vendor-sold, your favourites or recent items.\nFishing is not available (no data source).")
+  f.catDropdown:SetSelected(state.catIdx)
+  f.catDropdown.onOpen = function()
+    S.itemOpen, S.zoneOpen = false, false
+    f.dropdown:Hide()
+    f.zoneDrop:Hide()
+  end
+  f.catButton = f.catDropdown.button
+
+  -- the drop-down with the matches, drawn above everything else
+  f.dropdown = W.Popup(f, L.ITEM_DROP_W, L.DROP_H, L.ITEM_DROP_X, L.DROPDOWN_Y)
+  f.dropdownEmpty = f.dropdown:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.dropdownEmpty:SetPoint("TOP", 0, -12)
+  f.dropdownEmpty:SetText("No item matches.")
+  f.itemList = W.List(f.dropdown, 4, -4, L.ITEM_DROP_W, L.DROP_H - 8, true, UI.SelectItem)
+  f.itemList.render = function(row, d)
+    local _, quality, icon = Data.GetItemInfo(d.id)
+    row.icon:SetTexture(icon or QUESTION_MARK)
+    row.text:SetText(d.name)
+    row.text:SetTextColor(Data.ItemColor(quality or d.quality))
+  end
+
+  -- click anywhere else closes the drop-downs (edit boxes keep focus on clicks elsewhere, so poll the mouse)
+  local closer = CreateFrame("Frame", nil, f)
+  closer:SetScript("OnUpdate", function()
+    if not (f.dropdown:IsShown() or f.zoneDrop:IsShown() or f.catDropdown.popup:IsShown()) then return end
+    if not IsMouseButtonDown("LeftButton") then return end
+    if f.dropdown:IsMouseOver() or f.zoneDrop:IsMouseOver() or f.itemSearch:IsMouseOver()
+      or f.zoneSearch:IsMouseOver() or f.catDropdown:IsMouseOver() then return end
+    f.itemSearch:ClearFocus()
+    f.zoneSearch:ClearFocus()
+    UI.HideDropdown()
+    f.catDropdown:Close()
+    UI.SetZoneText(state.zone)
+  end)
+end

@@ -4,6 +4,7 @@ ignore:
   - .vscode
   - docs
   - tools
+  - tests
   - README.md
   - RELEASING.md
   - .github

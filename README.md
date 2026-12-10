@@ -14,16 +14,17 @@ FarmPlanner is a World of Warcraft Forever addon for people who farm. Instead of
 - **Gathering**: herb nodes, mining veins and skinnable beasts, shown as areas in the same list.
 - **Mob filters**: level range ("My level -3 / +2"), hide elites, hide unknown levels, creature type, and No casters / Melee only (for example a mage farming melee humanoids).
 - **Map preview and zone background**: the zone map is drawn inside the addon with all results on it. Click a marker to select it.
-- **Show on the world map and navigate**: areas are drawn on the real world map and a waypoint is set (TomTom arrow if installed, otherwise the built-in map pin).
-- **Farming session HUD**: the timer starts automatically when you arrive in the area. It tracks time, XP and XP/hour, farmed items, items per hour, and gold (looted coin plus vendor value of items) with gold per hour. Sessions are saved to a history, which the **Session history** button (or `/farm history`) shows with time, drops, XP and gold and their rates per hour.
+- **Journey**: pick an item, choose an area or a vendor and press **Navigate**. A small panel on your screen (top centre by default) guides you through the way (hearthstone, flight paths, boats, zeppelins, riding) one step at a time, with the distance and direction to the next point, a waypoint for each step and Back / Next buttons; it can also show all steps as a list. When you arrive, the farming session starts by itself (or press **Start session** whenever you like). Everything about it is a setting: on or off, one step or list, position (sliders or drag), size, opacity, lock, hints, next-step preview, whether to set the map waypoint and whether to move on automatically (Settings > Journey).
+- **Show on the world map**: areas are drawn on the real world map (**Show on map**); the current journey step sets a waypoint (TomTom arrow if installed, otherwise the built-in map pin).
+- **Farming session HUD**: the session starts automatically when your journey ends at the area, or manually with **Start session**. It tracks time, XP and XP/hour, farmed items, items per hour, and gold (looted coin plus vendor value of items) with gold per hour. Sessions are saved to a history, which the **Session history** button (or `/farm history`) shows with time, drops, XP and gold and their rates per hour. Click a session to see where it happened in the main view (the history window stays open), or press **Navigate there** to go back. Sessions saved before this feature only show their zone and item.
 - **Suggestions**: written advice about the mob levels in an area and the best drop spot overall.
 - **Efficiency ranking**: areas are ordered by estimated items per hour (spawn density, respawn, elites and how fast one player can clear them), not just by chance per kill. Your own saved sessions show up as "You measured ~N/h here".
-- **Route and warnings**: the selected area shows a walking loop through its spawns on the world map, plus warnings for elites and mobs far above your level.
-- **Farm or buy**: the item's price (Auctionator or TSM if installed, otherwise the vendor sell price) and what farming is worth per hour; trips chain a farm area with the nearest vendor.
-- **Travel tab**: the fastest way to any town, flight point, zone or the selected farm area, combining your hearthstone, flight paths, boats, zeppelins, the Deeprun Tram and riding, with the alternatives. Flight points you open in game are learned exactly; the built-in list and all times are approximations. You can pick where your hearthstone is bound (to see what rebinding would give you) and tick the teleport spells you have (mage, druid, shaman); they are ticked automatically when the spell is known. Spell reagents are not checked.
-- **Shopping list**: collect several items and let FarmPlanner pick the single best zone, then walk the stops with `/farm next`.
+- **Route and warnings**: the selected area has a walking loop through its spawns, which you can draw on your **minimap** (the cogwheel button in the window corner, or `/farm minimap`: colour, thickness, opacity, stop dots, round or square minimap). It can also be drawn on the world map and the preview, both off by default. The Map areas category changes how areas are drawn (fill opacity, outline, labels, colour mode). Warnings for elites and mobs far above your level are shown in the details.
+- **Farm or buy**: the item's price (Auctionator or TSM if installed, otherwise the vendor sell price) and what farming is worth per hour.
+- **Travel tab**: the fastest way to any town, flight point, dungeon or raid entrance (including the Forever-only dungeons such as The Drowned City), zone, a pin you drop on a zone map (the **Pin on map** button; the map stays open beside the route so you can move the pin) or the selected farm area, combining your hearthstone, flight paths, boats, zeppelins, the Deeprun Tram and riding, with the alternatives. Flight points you open in game are learned exactly; the built-in list and all times are approximations. You can pick where your hearthstone is bound (to see what rebinding would give you) and tick the teleport spells you have (mage, druid, shaman); they are ticked automatically when the spell is known. Spell reagents are not checked.
 - **Favourites, recent items, `/farm <item>` and tooltips**: quick access, plus a "farm here" line on item tooltips (hold Shift on an item once to look it up).
 - **Honest numbers**: drop chances come from your own kills, with a database estimate as a starting point. Anything unverified is clearly marked. Items per hour are estimates built on assumed respawn times and clear speed.
+- **Busy spinner**: a spinner and a short label in the window title bar show while a search or best-spot lookup is still calculating.
 - **Minimap button** that also shows up in the One For All list.
 
 ## Requirements
@@ -48,7 +49,7 @@ Open the window with `/farm`, `/fp` or the minimap button. The zone box (top lef
 
 ### 2. Choose the item
 
-Type in the search box above the map: matches appear in a drop-down (Enter picks the first one). You do not need to choose a zone first; without one the whole world is searched. The button next to the box narrows the matches to **Herbs**, **Ore / mining**, **Skinning**, **Vendor-sold**, **Favourites**, **Recent** or **Shopping list** items; with a category chosen, clicking the box lists them without typing.
+Type in the search box above the map: matches appear in a drop-down (Enter picks the first one). You do not need to choose a zone first; without one the whole world is searched. The drop-down next to the box narrows the matches to **Herbs**, **Ore / mining**, **Skinning**, **Vendor-sold**, **Favourites** or **Recent** items; with a category chosen, clicking the box lists them without typing.
 
 ![Choosing an item](docs/screenshots/02-item.png)
 
@@ -74,14 +75,15 @@ Use the filters in the right column to plan what you can actually kill: mob leve
 ### 5. Show it on the map and navigate
 
 - **Show on map** opens the world map with the areas drawn on it.
-- **Navigate** sets a waypoint to the middle of the selected area (TomTom arrow if available).
+- **Navigate** starts a journey to the selected area or vendor (see below).
+- **Start session** starts counting a farming session right now, without travelling.
 - **Clear** removes the marks and the waypoint.
 
 ![World map overlay](docs/screenshots/05-worldmap.png)
 
 ### 6. Farm with the session HUD
 
-After you press **Navigate** to a drop or gathering area, a session is prepared and the HUD opens. The timer starts by itself when you reach the area. The HUD shows time, farmed items and rate, XP and gold per hour. Use **Pause / Resume**, **Stop** (saves the session and prints a summary) or **Hide**. Show or hide it again with the **Session HUD** button or `/farm hud`.
+When your journey to a drop or gathering area ends, the session starts and the HUD opens (or press **Start session** to count from now, or **Start now** on the HUD while it is waiting). The HUD shows time, farmed items and rate, XP and gold per hour. Use **Pause / Resume**, **Stop** (saves the session and prints a summary) or **Hide**. Show or hide it again with the **Session HUD** button or `/farm hud`.
 
 ![Session HUD](docs/screenshots/06-hud.png)
 
@@ -91,13 +93,15 @@ After you press **Navigate** to a drop or gathering area, a session is prepared 
 | --- | --- |
 | `/farm`, `/fp`, `/farmplanner` | Open or close the window |
 | `/farm <item name or link>` | Open the window on that item, searching the whole world |
-| `/farm go <item>` | No window: walk to the most efficient place for the item and prepare a session |
-| `/farm list [add\|remove\|clear] <item>` | Show or edit your shopping list |
-| `/farm plan` | Find the one zone that covers most of your list and walk you through the stops |
-| `/farm route <place>` | Fastest way to a town, flight point or zone (hearthstone, flight paths, boats, riding) and start it |
+| `/farm go <item>` | No window: find the most efficient place for the item and start a journey there |
+| `/farm route <place>` | Fastest way to a town, flight point, dungeon or zone (hearthstone, flight paths, boats, riding), as a journey |
+| `/farm journey` | Show or hide the journey panel, and list its steps in chat |
+| `/farm next` / `/farm back` | Move to the next / previous step of the journey |
+| `/farm stopjourney` | Cancel the journey |
+| `/farm start` | Start a farming session for the selected item and area now |
 | `/farm travel` | Open the Travel tab |
+| `/farm minimap` | Open the settings page (categories: Route, Map areas, General) |
 | `/farm route debug` | Print what the travel planner sees: bind location, known teleports, node positions |
-| `/farm next` / `/farm endtrip` | Go to the next stop of a trip / cancel the trip |
 | `/farm fav <item>`, `/farm recent` | Toggle or list favourites, list recent items |
 | `/farm tooltip` | Turn the "farm here" line on item tooltips on or off |
 | `/farm help` | List the commands |
@@ -117,6 +121,42 @@ After you press **Navigate** to a drop or gathering area, a session is prepared 
 - **Mob type and caster/ranged flags** come from what you have targeted or moused over, otherwise they are guessed from the mob name.
 
 Gold counts looted coin plus the vendor sell price of looted items. Fishing is not supported because no data source maps fishing pools to items.
+
+## Code layout
+
+Everything hangs off one shared table, `FP` (the second value every file receives), and files load in the order of `FarmPlanner.toc`. Dependencies between modules are resolved at run time by name, so a module can call another without caring which loaded first.
+
+| Folder / file | Role |
+| --- | --- |
+| `Jobs.lua`, `Spinner.lua` | Time-sliced background jobs, and the busy spinner that shows while one runs |
+| `DB.lua` | The only code that touches the saved variable: defaults, versioning and migrations |
+| `Compat.lua` | The game APIs that differ between clients (timers, spells, items, faction) behind one interface |
+| `Data.lua`, `Vendors.lua`, `Gather.lua`, `Data/` | World data: spawns, drops, vendors, nodes (generated files in `Data/`) |
+| `Planner.lua`, `Plan.lua` | Finding and ranking farm areas; favourites, price comparison, tooltips, slash commands |
+| `Journey.lua` | The step-by-step journey: steps, waypoints, arrival detection, starting the session, its settings |
+| `Travel.lua`, `TravelData.lua` | The travel graph and shortest-route search |
+| `Map.lua`, `MapArt.lua`, `RouteView.lua` | World map overlay, zone map drawing, route display on the minimap |
+| `Session.lua` | Farming sessions, the HUD and their history data |
+| `UI/State.lua` | The farm window's state (one table), shared by all UI modules |
+| `UI/Layout.lua` | Every position and size of the main window |
+| `UI/Widgets.lua`, `UI/Format.lua`, `UI/Details.lua` | Reusable widgets, text formatting, and the details text (pure functions) |
+| `UI/Preview.lua`, `UI/Search.lua`, `UI/Filters.lua`, `UI/Results.lua` | The farm tab, one piece each |
+| `UI/TravelUI.lua`, `UI/Settings.lua`, `UI/History.lua` | The Travel tab, the Settings page, the session history window |
+| `UI/JourneyHud.lua` | The journey panel on screen (movable; step or list view; distance and direction) |
+| `UI.lua` | The window frame, tabs and the public `UI.*` functions |
+| `Core.lua` | Slash commands, the minimap button, start-up |
+
+To add a setting, add one line to its category in `UI/Settings.lua`. To add saved data, add the table to `DB.lua` (and a migration if the shape of old data changes). To add a farm-tab widget, put its position in `UI/Layout.lua` and build it in the matching `UI/*.lua`.
+
+## Tests
+
+```
+pip install lupa
+python tests/run.py          # all tests
+python tests/run.py travel   # files whose name contains "travel"
+```
+
+The tests run the real addon files in a Lua 5.1 interpreter (the version WoW uses) with stand-ins for the game API (`tests/stubs.lua`) and a small fake world (`tests/fixtures.lua`). They cover the planner, the travel routes, the saved-variable migrations and the window's workflows (opening, searching, drop-downs, sessions, tabs). They check logic and wiring, not how things look. CI runs them before packaging a release.
 
 ## Updating the bundled data
 

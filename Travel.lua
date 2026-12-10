@@ -20,26 +20,16 @@ local FALLBACK_YARDS = 1800                 -- rough size of a zone map, only us
 local ISLANDS = { ["teldrassil"] = "teldrassil", ["darnassus"] = "teldrassil" }
 
 local function db()
-  _G.FarmPlannerDB = _G.FarmPlannerDB or {}
-  local d = _G.FarmPlannerDB
-  d.travel = d.travel or {}
-  local t = d.travel
-  if t.speed == nil then t.speed = 2 end
-  if t.hearth == nil then t.hearth = true end
-  if t.links == nil then t.links = true end
-  return t
+  return FP.DB.Section("travel", { speed = 2, hearth = true, links = true })
 end
 T.Settings = db
 
 local function taxiStore()
-  local d = _G.FarmPlannerDB
-  d.taxi = d.taxi or {}
-  return d.taxi
+  return FP.DB.Get().taxi
 end
 
 local function side()
-  local f = UnitFactionGroup and UnitFactionGroup("player")
-  return f == "Alliance" and "A" or f == "Horde" and "H" or nil
+  return FP.Compat.Faction()
 end
 
 local function trim(s) return (s or ""):match("^%s*(.-)%s*$") end
@@ -178,20 +168,14 @@ end
 
 -- The detected bind location (text), for showing in the window.
 function T.BindLocation()
-  return GetBindLocation and GetBindLocation() or nil
+  return FP.Compat.BindLocation()
 end
 
 local function hearthInfo(g)
-  local bind = db().hearthAt or (GetBindLocation and GetBindLocation())
-  if not bind or bind == "" then return nil end
-  local have = 1
-  if C_Item and C_Item.GetItemCount then have = C_Item.GetItemCount(HEARTH_ITEM) elseif GetItemCount then have = GetItemCount(HEARTH_ITEM) end
-  if (have or 0) < 1 then return nil end
-  local start, duration
-  if C_Container and C_Container.GetItemCooldown then start, duration = C_Container.GetItemCooldown(HEARTH_ITEM)
-  elseif GetItemCooldown then start, duration = GetItemCooldown(HEARTH_ITEM) end
-  local wait = 0
-  if start and start > 0 and GetTime then wait = math.max(0, start + duration - GetTime()) end
+  local bind = db().hearthAt or FP.Compat.BindLocation()
+  if not bind then return nil end
+  if FP.Compat.ItemCount(HEARTH_ITEM) < 1 then return nil end
+  local wait = FP.Compat.ItemCooldownLeft(HEARTH_ITEM)
   if wait > MAX_HEARTH_WAIT then return nil end
   local node = findBindNode(g, bind)
   if not node then return nil end
@@ -202,14 +186,6 @@ end
 -- Other instant ways: teleport spells and the like (TravelData.teleports). Each is on when you know the
 -- spell, unless you switched it in the window.
 -- ---------------------------------------------------------------------------
-local function spellKnown(id)
-  if not id or id == 0 then return false end
-  local fn = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsSpellKnown
-  if not fn then return false end
-  local ok, known = pcall(fn, id)
-  return ok and known == true
-end
-
 -- { {key=, label=, spell=, known=, enabled=, dest=, secs=}, ... } for your faction.
 function T.Teleports()
   local mine = side()
@@ -218,7 +194,7 @@ function T.Teleports()
   for line in FP.TravelData.teleports:gmatch("[^\n]+") do
     local spell, key, label, dest, secs, faction = line:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
     if key and (faction == "N" or not mine or faction == mine) then
-      local known = spellKnown(tonumber(spell))
+      local known = FP.Compat.SpellKnown(tonumber(spell))
       local on = saved[key]
       if on == nil then on = known end
       out[#out + 1] = { key = key, label = label, spell = tonumber(spell), known = known, enabled = on, dest = dest, secs = tonumber(secs) }
@@ -409,19 +385,6 @@ function T.Search(text, limit)
   return out
 end
 
--- The steps of a route as stops for Plan.StartTrip (one waypoint per step).
-function T.Stops(route)
-  local stops = {}
-  for _, st in ipairs(route.steps) do
-    local to = st.to
-    stops[#stops + 1] = {
-      title = string.format("%s (~%s)", st.text, T.FormatTime(st.secs)),
-      area = { kind = "travel", mapId = to.m, x = to.x, y = to.y, tx = to.x, ty = to.y, rx = 0.02, ry = 0.03, label = to.name },
-    }
-  end
-  return stops
-end
-
 function T.Lines(result)
   local lines = {}
   local best = result.best
@@ -473,5 +436,5 @@ function T.Slash(text)
   if not res then say("no route: " .. why) return end
   say("route to " .. found.name .. ":")
   for _, l in ipairs(T.Lines(res)) do say(l) end
-  FP.Plan.StartTrip(T.Stops(res.best))
+  FP.Journey.StartTravel(found, res)
 end

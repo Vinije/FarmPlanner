@@ -17,8 +17,7 @@ local function secret(v)
 end
 
 local function db()
-  _G.FarmPlannerDB = _G.FarmPlannerDB or {}
-  return _G.FarmPlannerDB
+  return FP.DB.Get()
 end
 
 -- ---------------------------------------------------------------------------
@@ -107,6 +106,13 @@ function S.Start()
   if UnitXP then lastXP, lastXPMax = UnitXP("player"), UnitXPMax("player") end
 end
 
+-- Starts a session at once (the player is already at the area, or wants to count from now).
+function S.StartNow(area, itemId, itemName)
+  S.Prepare(area, itemId, itemName)
+  S.Start()
+  S.RefreshHUD()
+end
+
 function S.Elapsed()
   if not cur then return 0 end
   local e = cur.elapsed
@@ -147,11 +153,20 @@ function S.Snapshot()
   }
 end
 
+-- The part of an area worth keeping in the history: where it was, so it can be shown and navigated to again.
+function S.PackArea(a)
+  if not a then return nil end
+  local out = { mapId = a.mapId, x = a.x, y = a.y, rx = a.rx, ry = a.ry, tx = a.tx, ty = a.ty, kind = a.kind, route = {} }
+  for i, p in ipairs(a.route or {}) do out.route[i] = { x = p.x, y = p.y } end
+  return out
+end
+
 -- Ends the session, stores it in the history and returns the final numbers.
 function S.Stop(silent)
   if not cur then return nil end
   local snap = S.Snapshot()
   local wasStarted = cur.startedAt ~= nil or cur.elapsed > 0
+  local area = cur.area
   S.StopArrivalWatch()
   cur = nil
   if wasStarted and snap.secs > 0 then
@@ -160,7 +175,7 @@ function S.Stop(silent)
     d.sessions[#d.sessions + 1] = {
       at = time and time() or 0, secs = math.floor(snap.secs), xp = snap.xp, money = snap.money,
       itemValue = snap.itemValue, items = snap.items, target = snap.target,
-      itemId = snap.itemId, itemName = snap.itemName, mapId = snap.mapId,
+      itemId = snap.itemId, itemName = snap.itemName, mapId = snap.mapId, area = S.PackArea(area),
     }
     while #d.sessions > MAX_HISTORY do table.remove(d.sessions, 1) end
     if FP.History then FP.History.Refresh() end
@@ -353,7 +368,7 @@ function S.RefreshHUD()
   local s = S.Snapshot()
   if not s then
     hud.title:SetText("FarmPlanner session")
-    hud.text:SetText("No active session.\nPick an area and press Navigate: the timer starts when you arrive.")
+    hud.text:SetText("No active session.\nPick an area and press Navigate (the session starts when you arrive), or press Start session in the window.")
     hud.primary:Hide()
     hud.stop:Hide()
     return
