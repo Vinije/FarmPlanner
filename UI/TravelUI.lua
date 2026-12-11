@@ -1,26 +1,33 @@
 local ADDON, FP = ...
 
--- The Travel tab: pick a destination and see the fastest way to get there.
+-- The Travel tab: pick a destination and see the fastest way to get there. It opens on the area selected on the
+-- Farm tab (or says that nothing is selected), and always shows a map: the pin or the chosen area, or just the zone.
 local TU = {}
 FP.TravelUI = TU
 
 local MAX_RESULTS = 12
 
--- hooks.destination() returns the selected farm area as a destination table (or nil).
+-- hooks.destination() returns the selected farm area as a destination table (or nil); hooks.zone() the zone chosen
+-- on the Farm tab (or nil).
 function TU.Create(parent, hooks)
   local T = FP.Travel
   local p = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-  p:SetPoint("TOPLEFT", 8, -40)
+  p:SetPoint("TOPLEFT", 8, -(FP.Layout.HEADER_H + 2))
   p:SetPoint("BOTTOMRIGHT", -8, 8)
   p:SetFrameLevel(parent:GetFrameLevel() + 50)
   p:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background" })
-  p:SetBackdropColor(0.08, 0.08, 0.08, 1)
+  p:SetBackdropColor(FP.Layout.PAGE_BG[1], FP.Layout.PAGE_BG[2], FP.Layout.PAGE_BG[3], 1)
   p:EnableMouse(true)
   p:Hide()
 
   local title = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   title:SetPoint("TOPLEFT", 12, -8)
   title:SetText("Travel planner - where do you want to go?")
+
+  -- identifies the Farm tab's selection, to notice when it changed since the tab was last open
+  local function keyOf(d)
+    return d and string.format("%s:%.3f:%.3f", d.m, d.x, d.y) or "none"
+  end
 
   local suppress = false
   local box = CreateFrame("EditBox", nil, p, "InputBoxTemplate")
@@ -38,11 +45,15 @@ function TU.Create(parent, hooks)
   local matches = {}
   local refreshHearth, refreshShortcuts, refreshMap
 
-  local function renderResult(dest)
+  -- source: "farm" (the Farm tab's selection), "search" (picked by name) or "pin" (dropped on the map)
+  local function renderResult(dest, source)
     p.dest = dest
+    p.destSource = dest and (source or p.destSource) or nil
     if not dest then
       p.result = nil
-      p.text:SetText("Search a town, flight point or zone on the left, or use the selected farm area.")
+      p.text:SetText("|cffffd100Nothing is selected on the Farm tab.|r\n\nChoose where you want to go:\n"
+        .. "  - search a town, flight point, dungeon or zone by name on the left, or\n"
+        .. "  - click the map to drop a pin (search a zone first to show its map).")
       p.start:SetEnabled(false)
       return
     end
@@ -80,7 +91,7 @@ function TU.Create(parent, hooks)
   end)
 
   for i = 1, MAX_RESULTS do
-    local b = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    local b = FP.Widgets.NewButton(p)
     b:SetSize(310, 20)
     b:SetPoint("TOPLEFT", 18, -60 - (i - 1) * 22)
     b.detail = b:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -106,12 +117,8 @@ function TU.Create(parent, hooks)
       suppress = true
       box:SetText(m.name)
       suppress = false
-      renderResult(m)
-      -- with the pin map open, show the map of the place that was picked (its pin is the destination)
-      if p.mapShown then
-        p.mapZone = m.m
-        refreshMap()
-      end
+      renderResult(m, "search")
+      refreshMap()
     end)
     b:Hide()
     buttons[i] = b
@@ -138,27 +145,29 @@ function TU.Create(parent, hooks)
     return cb
   end
 
-  p.farmButton = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+  p.farmButton = FP.Widgets.NewButton(p)
   p.farmButton:SetSize(250, 22)
   p.farmButton:SetPoint("TOPLEFT", 360, -33)
   p.farmButton:SetText("Use the selected farm area")
   p.farmButton:SetScript("OnClick", function()
     local d = hooks.destination()
     if d then
+      p.syncedKey = keyOf(d)
       suppress = true
       box:SetText(d.name)
       suppress = false
-      renderResult(d)
+      renderResult(d, "farm")
+      refreshMap()
     else
-      p.text:SetText("Pick an item and a result on the Farm tab first.")
+      renderResult(nil)
     end
   end)
 
-  p.speedButton = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+  p.speedButton = FP.Widgets.NewButton(p)
   p.speedButton:SetSize(250, 22)
   p.speedButton:SetPoint("TOPLEFT", 360, -62)
   local function speedText()
-    p.speedButton:SetText("Riding speed: " .. (T.SPEEDS[T.Settings().speed] or T.SPEEDS[2]).text)
+    p.speedButton:SetText("Riding speed: " .. T.SpeedText(T.SPEEDS[T.Settings().speed] or T.SPEEDS[2]))
   end
   p.speedButton:SetScript("OnClick", function()
     local s = T.Settings()
@@ -177,7 +186,7 @@ function TU.Create(parent, hooks)
   p.hearthText:SetWidth(320)
   p.hearthText:SetJustifyH("LEFT")
   local function smallButton(text, x, y, w, onClick, tooltip)
-    local b = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    local b = FP.Widgets.NewButton(p)
     b:SetSize(w, 22)
     b:SetPoint("TOPLEFT", x, y)
     b:SetText(text)
@@ -265,7 +274,6 @@ function TU.Create(parent, hooks)
     insets = { left = 3, right = 3, top = 3, bottom = 3 },
   })
   p.mapFrame:SetBackdropColor(0, 0, 0, 0.8)
-  p.mapFrame:Hide()
   p.mapArt = FP.MapArt.Create(p.mapFrame, "fit")
   p.mapArt.clip:SetPoint("TOPLEFT", 2, -2)
   p.mapArt.clip:SetSize(MAP_W, MAP_H)
@@ -273,7 +281,7 @@ function TU.Create(parent, hooks)
   p.mapHint:SetPoint("TOPLEFT", 360, -150)
   p.mapHint:SetWidth(440)
   p.mapHint:SetJustifyH("LEFT")
-  p.mapHint:Hide()
+  p.mapShown = true   -- the map is always there; kept as a field for the tests
   p.mapMsg = p.mapFrame:CreateFontString(nil, "OVERLAY", "GameFontDisable")
   p.mapMsg:SetPoint("CENTER")
 
@@ -288,7 +296,18 @@ function TU.Create(parent, hooks)
     f:Hide()
     return f
   end
-  p.destDot, p.meDot = dot(1, 0.2, 0.2, 14), dot(1, 1, 1, 10)
+  -- the chosen farm area (a faint gold disc), the destination pin (red) and where the player stands (white)
+  p.areaMark = dot(1, 0.8, 0.1, 20)
+  p.areaMark.tex:SetAlpha(0.35)
+  p.meDot = dot(1, 1, 1, 10)
+  -- the destination pin: the map-pin icon, its tip on the destination
+  p.destDot = CreateFrame("Frame", nil, p.mapArt.map)
+  p.destDot:SetSize(22, 22)
+  p.destDot:SetFrameLevel(p.mapArt.map:GetFrameLevel() + 6)
+  p.destDot.tex = p.destDot:CreateTexture(nil, "OVERLAY")
+  p.destDot.tex:SetAllPoints()
+  p.destDot.tex:SetTexture(FP.Widgets.ICON_PATH .. "MapPin.tga")
+  p.destDot:Hide()
 
   local click = CreateFrame("Button", nil, p.mapArt.map)
   click:SetAllPoints(p.mapArt.map)
@@ -308,29 +327,23 @@ function TU.Create(parent, hooks)
     suppress = true
     box:SetText(dest.name)
     suppress = false
-    renderResult(dest)
+    renderResult(dest, "pin")
     refreshMap()
   end)
 
-  -- the route text sits beside the map while the pin map is open
+  -- the route text sits beside the map
   local function layoutText()
     p.text:ClearAllPoints()
-    if p.mapShown then
-      p.text:SetPoint("TOPLEFT", 812, -150)
-      p.text:SetSize(300, 360)
-    else
-      p.text:SetPoint("TOPLEFT", 360, -150)
-      p.text:SetSize(740, 360)
-    end
+    p.text:SetPoint("TOPLEFT", 812, -150)
+    p.text:SetSize(300, 360)
   end
 
+  -- Which zone map to show: the destination's, else the zone chosen on the Farm tab, else where the player is.
   function refreshMap()
-    local m = p.mapZone
-    if not m then
-      local pm = FP.Vendors.PlayerPosition()
-      m = (p.dest and p.dest.m) or pm
-      p.mapZone = m
-    end
+    local m = p.dest and p.dest.m
+    if not m and hooks.zone then m = hooks.zone() end
+    if not m then m = (FP.Vendors.PlayerPosition()) end
+    p.mapZone = m
     local art = p.mapArt
     local ok = m and art:SetMap(m, MAP_W, MAP_H)
     -- the map keeps its proportions, so shrink the frame and the clip to it (like the Farm tab preview)
@@ -342,14 +355,27 @@ function TU.Create(parent, hooks)
       art.map:SetPoint("TOPLEFT", art.clip, "TOPLEFT", 0, 0)
     end
     p.mapMsg:SetText(ok and "" or "No map art for this place. Search another zone on the left.")
-    p.mapHint:SetText(string.format("Click the map to drop the pin in |cffffd100%s|r (click again to move it). Search a zone on the left for another map.",
-      (m and FP.Data.ZoneName(m)) or "?"))
+    local zoneLabel = "|cffffd100" .. ((m and FP.Data.ZoneName(m)) or "?") .. "|r"
+    if p.destSource == "farm" then
+      p.mapHint:SetText("The area you selected on the Farm tab, in " .. zoneLabel .. ". Click the map to drop a pin elsewhere.")
+    elseif p.dest then
+      p.mapHint:SetText("Your destination in " .. zoneLabel .. ". Click the map to move the pin.")
+    else
+      p.mapHint:SetText(zoneLabel .. ": click the map to drop a pin, or search a place on the left.")
+    end
+    p.areaMark:Hide()
     p.destDot:Hide()
     p.meDot:Hide()
     if ok then
       if p.dest and p.dest.m == m then
+        if p.dest.rx and p.dest.ax then
+          p.areaMark:SetSize(math.max(2 * p.dest.rx * art.w, 14), math.max(2 * p.dest.ry * art.h, 14))
+          p.areaMark:ClearAllPoints()
+          p.areaMark:SetPoint("CENTER", art.map, "TOPLEFT", p.dest.ax * art.w, -p.dest.ay * art.h)
+          p.areaMark:Show()
+        end
         p.destDot:ClearAllPoints()
-        p.destDot:SetPoint("CENTER", art.map, "TOPLEFT", p.dest.x * art.w, -p.dest.y * art.h)
+        p.destDot:SetPoint("BOTTOM", art.map, "TOPLEFT", p.dest.x * art.w, -p.dest.y * art.h)
         p.destDot:Show()
       end
       local pm, px, py = FP.Vendors.PlayerPosition()
@@ -362,29 +388,6 @@ function TU.Create(parent, hooks)
     -- the clip area sits inside the frame, centred
     p.mapArt:Show()
   end
-
-  -- the pin button: opens a zone map where you drop a pin as the destination
-  p.mapButton = CreateFrame("Button", nil, p)
-  p.mapButton:SetSize(26, 26)
-  p.mapButton:SetPoint("TOPLEFT", 620, -31)
-  p.mapButton:SetNormalTexture("Interface\\Icons\\INV_Misc_Map_01")
-  p.mapButton:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-  p.mapButton:SetScript("OnClick", function()
-    p.mapShown = not p.mapShown
-    p.mapFrame:SetShown(p.mapShown)
-    p.mapHint:SetShown(p.mapShown)
-    layoutText()
-    if p.mapShown then refreshMap() end
-  end)
-  p.mapButton:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Drop a pin on a map: opens a zone map beside the route; click it to set the destination. Click again to hide the map.", 1, 1, 1, 1, true)
-    GameTooltip:Show()
-  end)
-  p.mapButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  local pinLabel = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  pinLabel:SetPoint("LEFT", p.mapButton, "RIGHT", 6, 0)
-  pinLabel:SetText("Pin on map")
 
   p.text = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   p.text:SetPoint("TOPLEFT", 360, -150)
@@ -399,7 +402,7 @@ function TU.Create(parent, hooks)
   p.note:SetJustifyH("LEFT")
   p.note:SetText("Times are estimates. Flight points are approximate until you open a flight master's map: then yours are learned exactly. Teleport spells need their reagents; the planner does not check them.")
 
-  p.start = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+  p.start = FP.Widgets.NewButton(p)
   p.start:SetSize(120, 24)
   p.start:SetPoint("BOTTOMRIGHT", -140, 14)
   p.start:SetText("Start journey")
@@ -414,36 +417,58 @@ function TU.Create(parent, hooks)
   end)
   p.start:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-  local clear = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+  local clear = FP.Widgets.NewButton(p)
   clear:SetSize(100, 24)
   clear:SetPoint("BOTTOMRIGHT", -30, 14)
   clear:SetText("Stop journey")
-  clear:SetScript("OnClick", function()
-    FP.Journey.Stop()
-    FP.Map.Clear()
-  end)
+  clear:SetScript("OnClick", function() FP.UI.StopJourney() end)
 
   -- exposed for tests
   p.searchBox, p.matchButtons = box, buttons
 
-  function p:SetDestination(dest)
+  -- Shows a destination chosen from outside (source defaults to "search").
+  function p:SetDestination(dest, source)
+    p.syncedKey = keyOf(hooks.destination())
     suppress = true
     box:SetText(dest and dest.name or "")
     suppress = false
-    renderResult(dest)
+    renderResult(dest, source or "search")
+    refreshMap()
   end
 
+  -- When the tab opens: follow the Farm tab's selection if it changed since last time (so the tab always starts
+  -- on what is selected there), otherwise keep the place the player chose here.
   p:SetScript("OnShow", function()
     p.mode = "dest"
+    local d = hooks.destination()
+    local key = keyOf(d)
     layoutText()
-    if p.mapShown then refreshMap() end
     refreshHearth()
     refreshShortcuts()
-    renderResult(p.dest)
+    if key ~= p.syncedKey then
+      p.syncedKey = key
+      if d then
+        suppress = true
+        box:SetText(d.name)
+        suppress = false
+        renderResult(d, "farm")
+      elseif p.destSource == "farm" then
+        suppress = true
+        box:SetText("")
+        suppress = false
+        renderResult(nil)
+      else
+        renderResult(p.dest)
+      end
+    else
+      renderResult(p.dest)
+    end
+    refreshMap()
   end)
   p.mode = "dest"
   refreshHearth()
   refreshShortcuts()
   renderResult(nil)
+  refreshMap()
   return p
 end

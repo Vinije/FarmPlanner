@@ -52,14 +52,210 @@ function W.Popup(parent, width, height, x, y)
   return p
 end
 
--- A standard red button. point defaults to TOPLEFT.
+local EDGE, EDGE_DIM = { 0.62, 0.5, 0.22 }, { 0.3, 0.26, 0.15 }
+local PLATE = { 0.12, 0.13, 0.17 }
+
+-- A 1px border drawn with four textures; border:SetColor(r, g, b).
+local function addBorder(frame, color)
+  local e = {}
+  local function edge(p1, p2, w, h)
+    local t = frame:CreateTexture(nil, "BORDER")
+    t:SetPoint(p1)
+    t:SetPoint(p2)
+    if w then t:SetWidth(w) end
+    if h then t:SetHeight(h) end
+    e[#e + 1] = t
+  end
+  edge("TOPLEFT", "TOPRIGHT", nil, 1)
+  edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
+  edge("TOPLEFT", "BOTTOMLEFT", 1, nil)
+  edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
+  function e.SetColor(_, r, g, b)
+    for _, t in ipairs(e) do t:SetColorTexture(r, g, b, 1) end
+  end
+  e:SetColor(color[1], color[2], color[3])
+  return e
+end
+W.AddBorder = addBorder
+
+-- An empty text button: dark plate, gold border, lighter on hover, greyed when disabled. Use :SetText, :SetSize,
+-- :SetPoint and :SetScript("OnClick") like on any button.
+function W.NewButton(parent)
+  local b = CreateFrame("Button", nil, parent)
+  b.plate = b:CreateTexture(nil, "BACKGROUND")
+  b.plate:SetAllPoints()
+  b.plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 1)
+  b.border = addBorder(b, EDGE)
+  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+  local hl = b:GetHighlightTexture()
+  if hl then hl:SetAlpha(0.14) end
+  b.label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.label:SetPoint("CENTER", 0, 0)
+  b.label:SetPoint("LEFT", 4, 0)
+  b.label:SetPoint("RIGHT", -4, 0)
+  b.text = ""
+  function b:SetText(text) self.text = text or "" self.label:SetText(self.text) end
+  function b:GetText() return self.text end
+  function b:GetTextWidth() return self.label:GetStringWidth() end
+  local setEnabled = b.SetEnabled
+  function b:SetEnabled(enabled)
+    setEnabled(self, enabled)
+    if enabled then
+      self.label:SetTextColor(1, 1, 1)
+      self.border:SetColor(EDGE[1], EDGE[2], EDGE[3])
+    else
+      self.label:SetTextColor(0.5, 0.5, 0.5)
+      self.border:SetColor(EDGE_DIM[1], EDGE_DIM[2], EDGE_DIM[3])
+    end
+  end
+  b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then self.plate:SetColorTexture(0.07, 0.075, 0.1, 1) end end)
+  b:SetScript("OnMouseUp", function(self) self.plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 1) end)
+  return b
+end
+
+-- A standard button. point defaults to TOPLEFT.
 function W.Button(parent, text, x, y, width, height, onClick, tooltip, point)
-  local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+  local b = W.NewButton(parent)
   b:SetSize(width, height)
   b:SetPoint(point or "TOPLEFT", x, y)
   b:SetText(text)
   if onClick then b:SetScript("OnClick", onClick) end
   if tooltip then W.Tip(b, tooltip) end
+  return b
+end
+
+W.ICON_PATH = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\"
+
+-- A button that is only an icon (Media/Icons/<name>.tga) on a bordered plate; the text is shown as a tooltip on
+-- hover. Disabled buttons are greyed out. b:SetIcon(name) changes the picture. Position: point (default TOPLEFT) at x, y.
+function W.IconButton(parent, icon, size, x, y, onClick, tooltip, point)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(size, size)
+  b:SetPoint(point or "TOPLEFT", x, y)
+  b.plate = b:CreateTexture(nil, "BACKGROUND")
+  b.plate:SetAllPoints()
+  b.plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 1)
+  b.border = addBorder(b, EDGE)
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetPoint("TOPLEFT", 2, -2)
+  b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+  function b:SetIcon(name) self.icon:SetTexture(name:find("^Interface") and name or (W.ICON_PATH .. name .. ".tga")) end
+  b:SetIcon(icon)
+  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+  local hl = b:GetHighlightTexture()
+  if hl then hl:SetAlpha(0.18) end
+  if onClick then b:SetScript("OnClick", onClick) end
+  if tooltip then W.Tip(b, tooltip) end
+  local setEnabled = b.SetEnabled
+  function b:SetEnabled(enabled)
+    setEnabled(self, enabled)
+    if self.icon.SetDesaturated then self.icon:SetDesaturated(not enabled) end
+    self.icon:SetAlpha(enabled and 1 or 0.45)
+    local e = enabled and EDGE or EDGE_DIM
+    self.border:SetColor(e[1], e[2], e[3])
+  end
+  return b
+end
+
+-- A result card: the destination icon, a title and a second line. card:SetSelected(true/false) frames it in gold.
+function W.Card(parent, x, y, width, height, onClick)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(width, height)
+  b:SetPoint("TOPLEFT", x, y)
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints()
+  b.bg:SetColorTexture(0.1, 0.11, 0.14, 1)
+  b.edge = b:CreateTexture(nil, "BORDER")
+  b.edge:SetPoint("TOPLEFT")
+  b.edge:SetPoint("BOTTOMLEFT")
+  b.edge:SetWidth(3)
+  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+  local hl = b:GetHighlightTexture()
+  if hl then hl:SetAlpha(0.08) end
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetSize(height - 2, height - 2)
+  b.icon:SetPoint("LEFT", 6, 0)
+  b.icon:SetTexture(W.ICON_PATH .. "Destination.tga")
+  b.title = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  b.title:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 5, -2)
+  b.title:SetPoint("RIGHT", -4, 0)
+  b.title:SetJustifyH("LEFT")
+  b.title:SetWordWrap(false)
+  b.sub = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.sub:SetPoint("BOTTOMLEFT", b.icon, "BOTTOMRIGHT", 5, 2)
+  b.sub:SetPoint("RIGHT", -4, 0)
+  b.sub:SetJustifyH("LEFT")
+  b.sub:SetWordWrap(false)
+  b:SetScript("OnClick", onClick)
+  function b:SetSelected(selected)
+    self.selected = selected
+    if selected then
+      self.bg:SetColorTexture(0.2, 0.17, 0.08, 1)
+      self.edge:SetColorTexture(1, 0.82, 0, 1)
+    else
+      self.bg:SetColorTexture(0.1, 0.11, 0.14, 1)
+      self.edge:SetColorTexture(0.3, 0.26, 0.15, 1)
+    end
+  end
+  b:SetSelected(false)
+  return b
+end
+
+-- The close icon in the top-right corner of a window. By default it hides the parent.
+function W.CloseButton(parent, x, y, size, onClick, tooltip)
+  return W.IconButton(parent, "Close", size or 24, x or -6, y or -6,
+    onClick or function() parent:Hide() end, tooltip or "Close", "TOPRIGHT")
+end
+
+-- A page tab for the header. The active tab grows `rise` pixels upwards (its bottom edge stays on the line under the
+-- header, so it never crosses a separator), takes the page colour and a gold top edge; inactive tabs are darker.
+-- tab:SetActive(true/false).
+function W.Tab(parent, text, x, y, width, height, onClick, pageColor, accent, rise, icon)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(width, height)
+  b:SetPoint("TOPLEFT", x, y)
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints()
+  b.accent = b:CreateTexture(nil, "BORDER")
+  b.accent:SetPoint("TOPLEFT")
+  b.accent:SetPoint("TOPRIGHT")
+  b.accent:SetHeight(2)
+  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+  local hl = b:GetHighlightTexture()
+  if hl then hl:SetAlpha(0.07) end
+  b.label = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  b.label:SetText(text)
+  if icon then
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetSize(height - 2, height - 2)
+    b.icon:SetTexture(W.ICON_PATH .. icon .. ".tga")
+    b.icon:SetPoint("LEFT", 8, -1)
+    b.label:SetPoint("LEFT", b.icon, "RIGHT", 5, 0)
+  else
+    b.label:SetPoint("CENTER", 0, -1)
+  end
+  b:SetScript("OnClick", onClick)
+  function b:SetActive(active)
+    self.active = active
+    if active then
+      self.bg:SetColorTexture(pageColor[1], pageColor[2], pageColor[3], 1)
+      self.accent:SetColorTexture(accent[1], accent[2], accent[3], 1)
+      self.label:SetTextColor(1, 0.82, 0)
+      if self.icon then self.icon:SetDesaturated(false) self.icon:SetAlpha(1) end
+      self:SetHeight(height + (rise or 0))
+      self:ClearAllPoints()
+      self:SetPoint("TOPLEFT", x, y + (rise or 0))
+    else
+      self.bg:SetColorTexture(0.03, 0.031, 0.04, 1)
+      self.accent:SetColorTexture(0.25, 0.21, 0.12, 1)
+      self.label:SetTextColor(0.62, 0.58, 0.5)
+      if self.icon then self.icon:SetDesaturated(true) self.icon:SetAlpha(0.7) end
+      self:SetHeight(height)
+      self:ClearAllPoints()
+      self:SetPoint("TOPLEFT", x, y)
+    end
+  end
+  b:SetActive(false)
   return b
 end
 

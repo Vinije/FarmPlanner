@@ -18,7 +18,7 @@ end
 -- A spinner and what is being worked on, while any background job runs.
 local function buildBusyIndicator(f)
   f.busy = FP.Spinner.Create(f, 18)
-  f.busy:SetPoint("TOPLEFT", L.BUSY_X, -12)
+  f.busy:SetPoint("TOPLEFT", L.BUSY_X, -(L.HEADER_H - 23))
   f.busy:SetFrameLevel(f:GetFrameLevel() + 90)
   f.busyText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   f.busyText:SetPoint("LEFT", f.busy, "RIGHT", 6, 0)
@@ -39,53 +39,45 @@ end
 
 -- The Farm / Travel switch (and the Settings page). The other pages are panels that cover the farm widgets.
 local function buildTabs(f)
-  f.travel = FP.TravelUI.Create(f, { destination = UI.SelectedDestination })
+  f.travel = FP.TravelUI.Create(f, {
+    destination = UI.SelectedDestination,
+    -- the zone chosen on the Farm tab (nil for "Anywhere"), for the Travel map when there is no destination yet
+    zone = function()
+      local z = UI.state.zone
+      return z and z.id ~= 0 and z.id or nil
+    end,
+  })
   f.settings = FP.Settings.Create(f)
-  local function tab(text, x, which)
-    local b = W.Button(f, text, x, -10, L.TAB_W, 22, function() f.selectTab(which) end)
+  local function tab(text, x, which, icon)
+    local b = W.Tab(f, text, x, -(L.HEADER_H - L.TAB_H), L.TAB_W, L.TAB_H, function() f.selectTab(which) end, L.PAGE_BG, UI.ACCENT, L.TAB_RISE, icon)
     b:SetFrameLevel(f:GetFrameLevel() + 90)
     return b
   end
-  f.farmTab = tab("Farm", L.TABS_X, "farm")
-  f.travelTab = tab("Travel", L.TABS_X + L.TAB_STEP, "travel")
+  f.farmTab = tab("Farm", L.TABS_X, "farm", "Farm")
+  f.travelTab = tab("Travel", L.TABS_X + L.TAB_STEP, "travel", "Travel")
   f.selectTab = function(which)
     f.travel:SetShown(which == "travel")
     f.settings:SetShown(which == "settings")
-    f.farmTab:SetEnabled(which ~= "farm")
-    f.travelTab:SetEnabled(which ~= "travel")
+    f.farmTab:SetActive(which == "farm")
+    f.travelTab:SetActive(which == "travel")
     UI.HideDropdown()
   end
-  f.farmTab:SetEnabled(false)
+  f.farmTab:SetActive(true)
 end
 
--- Session HUD, history and settings buttons in the top-right corner.
+-- History, settings and close: three equal icon buttons in a row at the top-right, centred on the header strip.
 local function buildCornerButtons(f)
-  -- right to left: settings (next to the close button), Session HUD, Session history
-  local gear = CreateFrame("Button", nil, f)
-  gear:SetPoint("TOPRIGHT", -36, -10)
-  gear:SetSize(24, 24)
-  gear:SetFrameLevel(f:GetFrameLevel() + 90)
-  -- an icon that exists in every client (the old Blizzard options-button texture is missing in some)
-  gear:SetNormalTexture("Interface\\Icons\\Trade_Engineering")
-  gear:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-  local border = gear:CreateTexture(nil, "OVERLAY")
-  border:SetPoint("TOPLEFT", -1, 1)
-  border:SetPoint("BOTTOMRIGHT", 1, -1)
-  border:SetColorTexture(0.8, 0.65, 0.2, 0.9)
-  border:SetDrawLayer("BACKGROUND")
-  gear:SetScript("OnClick", function()
-    if f.settings:IsShown() then f.selectTab("farm") else f.selectTab("settings") end
-  end)
-  W.Tip(gear, "Settings: journey, route display on the minimap, map areas and general options.")
+  local size, gap = L.CORNER_BTN, L.CORNER_GAP
+  local y = -(L.HEADER_H - size) / 2
+  local level = f:GetFrameLevel() + 90
 
-  local hud = W.Button(f, "Session HUD", -8, 0, 120, 22, function() FP.Session.ToggleHUD() end, nil, "RIGHT")
-  hud:ClearAllPoints()
-  hud:SetPoint("RIGHT", gear, "LEFT", -8, 0)
-  W.Tip(hud, "Show or hide the farming session window (time, xp, gold, items). The timer starts automatically when you reach the area you navigated to.")
-  local history = W.Button(f, "Session history", -6, 0, 110, 22, function() FP.History.Toggle() end,
-    "Your saved farming sessions: time, drops, xp and gold, with the rate per hour. Also /farm history.", "RIGHT")
-  history:ClearAllPoints()
-  history:SetPoint("RIGHT", hud, "LEFT", -6, 0)
+  local close = W.CloseButton(f, -L.CORNER_MARGIN, y, size)
+  local gear = W.IconButton(f, "Settings", size, -(L.CORNER_MARGIN + size + gap), y, function()
+    if f.settings:IsShown() then f.selectTab("farm") else f.selectTab("settings") end
+  end, "Settings: journey, route display on the minimap, map areas and general options.", "TOPRIGHT")
+  local history = W.IconButton(f, "History", size, -(L.CORNER_MARGIN + 2 * (size + gap)), y, function() FP.History.Toggle() end,
+    "Session history: your saved farming sessions with time, drops, xp and gold, and the rate per hour. Also /farm history.", "TOPRIGHT")
+  for _, b in ipairs({ close, gear, history }) do b:SetFrameLevel(level) end
 end
 
 -- What happens when the window opens: refresh the caches now and then, restore the last zone and item.
@@ -148,17 +140,14 @@ local function build()
     tile = true, tileSize = 16, edgeSize = 16,
     insets = { left = 4, right = 4, top = 4, bottom = 4 },
   })
-  f:SetBackdropColor(0.08, 0.08, 0.08, 0.96)
+  f:SetBackdropColor(L.PAGE_BG[1], L.PAGE_BG[2], L.PAGE_BG[3], 1)
+  f:SetBackdropBorderColor(0.45, 0.38, 0.2, 1)
   f:Hide()
   table.insert(UISpecialFrames, "FarmPlannerFrame")
 
   UI.BuildPreview(f)
-
-  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT", 16, -12)
-  title:SetText(FP.NAME)
-  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", -4, -4)
+  UI.BuildHeader(f)
+  UI.BuildSections(f)
 
   buildBusyIndicator(f)
   buildTabs(f)
@@ -211,6 +200,14 @@ function UI.Toggle()
   end
   if not ensureFrame() then return end
   if UI.frame:IsShown() then UI.frame:Hide() else UI.frame:Show() end
+end
+
+-- Stops the journey and the map markers; if the Travel tab is open it goes back to the Farm tab.
+function UI.StopJourney()
+  FP.Journey.Stop()
+  FP.Map.Clear()
+  local f = UI.frame
+  if f and f.travel and f.travel:IsShown() then f.selectTab("farm") end
 end
 
 -- Shows a saved session in the main view: its zone and item, and the area where it happened (first button).

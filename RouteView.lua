@@ -23,6 +23,7 @@ R.AREA_MODES = { "By type", "Single colour" }
 local DEFAULTS = {
   minimap = false, dots = true, world = false, preview = false, color = 2, width = 2, alpha = 3, shape = 1,
   areaFill = 3, areaEdge = true, areaLabels = true, areaMode = 1,
+  backdrop = false,    -- a dimmed map of the zone behind the whole window
 }
 
 -- yards across the minimap for the zoom levels 0..5, outdoors and indoors

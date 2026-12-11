@@ -7,11 +7,16 @@ local T = {}
 FP.Travel = T
 
 T.SPEEDS = {
-  { text = "Walking (7 yd/s)", v = 7 },
-  { text = "Slow mount (11 yd/s)", v = 11 },
-  { text = "Fast mount (14 yd/s)", v = 14 },
-  { text = "Flying mount (28 yd/s)", v = 28 },
+  { name = "Walking", v = 7 },
+  { name = "Slow mount", v = 11 },
+  { name = "Fast mount", v = 14 },
+  { name = "Flying mount", v = 28 },
 }
+
+-- "Walking (7 yd/s)" in the unit the player chose.
+function T.SpeedText(s)
+  return string.format("%s (%s)", s.name, FP.Units.Speed(s.v))
+end
 
 local TAXI_SPEED, TAXI_OVERHEAD = 32, 25   -- yards per second on a flight path, plus take-off and landing
 local HEARTH_ITEM, HEARTH_CAST = 6948, 15
@@ -422,7 +427,7 @@ function T.Debug()
   local a, b = g.byName[names[1]], g.byName[names[2]]
   if a and b then
     local d = yards(a, b)
-    say("Darnassus to Rut'theran Village: " .. (d and string.format("%.0f yd", d) or "no distance (different continent id or unknown)"))
+    say("Darnassus to Rut'theran Village: " .. (d and FP.Units.Distance(d) or "no distance (different continent id or unknown)"))
   end
 end
 

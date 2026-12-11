@@ -69,15 +69,14 @@ local function build()
     tile = true, tileSize = 16, edgeSize = 16,
     insets = { left = 4, right = 4, top = 4, bottom = 4 },
   })
-  f:SetBackdropColor(0.08, 0.08, 0.08, 0.97)
+  f:SetBackdropColor(0.045, 0.047, 0.058, 0.98)
   f:Hide()
   table.insert(UISpecialFrames, "FarmPlannerHistoryFrame")
 
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 16, -12)
   title:SetText("Farming sessions")
-  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", -4, -4)
+  FP.Widgets.CloseButton(f, -8, -8, 24)
 
   local x = 14
   for _, c in ipairs(COLS) do
@@ -99,14 +98,14 @@ local function build()
   f.empty:SetPoint("CENTER", 0, 20)
   f.empty:SetText("No sessions yet. Navigate to a farming area; the session is saved when you stop it.")
 
-  f.showButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.showButton = FP.Widgets.NewButton(f)
   f.showButton:SetSize(150, 22)
   f.showButton:SetPoint("BOTTOMLEFT", 14, 40)
   f.showButton:SetText("Show in main view")
   f.showButton:SetScript("OnClick", function()
     if selected then FP.UI.ShowSession(selected) end
   end)
-  f.navButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.navButton = FP.Widgets.NewButton(f)
   f.navButton:SetSize(150, 22)
   f.navButton:SetPoint("LEFT", f.showButton, "RIGHT", 6, 0)
   f.navButton:SetText("Navigate there")

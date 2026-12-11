@@ -94,7 +94,7 @@ function S.Prepare(area, itemId, itemName)
     state = "pending", area = area, itemId = itemId, itemName = itemName, mapId = area.mapId,
     stats = newStats(), elapsed = 0, startedAt = nil,
   }
-  S.ShowHUD(true)
+  S.AutoShowHUD()
   S.StartArrivalWatch()
 end
 
@@ -328,13 +328,10 @@ local function buildHUD()
   f.text:SetJustifyV("TOP")
   f.text:SetSpacing(3)
 
-  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", 2, 2)
-  close:SetSize(22, 22)
-  close:SetScript("OnClick", function() S.ShowHUD(false) end)
+  FP.Widgets.CloseButton(f, -4, -4, 20, function() S.ShowHUD(false) end, "Hide this window")
 
   local function button(text, x, onClick)
-    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    local b = FP.Widgets.NewButton(f)
     b:SetSize(72, 22)
     b:SetPoint("BOTTOMLEFT", x, 8)
     b:SetText(text)
@@ -401,6 +398,18 @@ function S.ShowHUD(show)
   S.RefreshHUD()
 end
 
+-- Settings > General: 1 = show the session window when a session starts (default), 2 = always show it, 3 = never
+-- on its own (/farm hud still opens it).
+S.HUD_MODES = { "when a session starts", "always", "never" }
+
+function S.HudMode()
+  return db().hudMode or 1
+end
+
+function S.AutoShowHUD()
+  if S.HudMode() ~= 3 then S.ShowHUD(true) end
+end
+
 function S.ToggleHUD()
   if not hud then buildHUD() end
   S.ShowHUD(not hud:IsShown())
@@ -417,5 +426,7 @@ ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:SetScript("OnEvent", function(_, event, msg)
   if event == "CHAT_MSG_LOOT" then S.OnLoot(msg)
   elseif event == "CHAT_MSG_MONEY" then S.OnMoney(msg)
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    if S.HudMode() == 2 then S.ShowHUD(true) end
   elseif UnitXP then S.OnXP(UnitXP("player"), UnitXPMax("player")) end
 end)

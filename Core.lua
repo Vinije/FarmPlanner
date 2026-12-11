@@ -88,7 +88,7 @@ loader:SetScript("OnEvent", function(self, _, name)
     local obj = ldb:NewDataObject("FarmPlanner", {   -- the key stays: it names the saved minimap position
       type = "launcher",
       text = FP.NAME,
-      icon = "Interface\\AddOns\\FarmPlanner\\Media\\Logo.tga",
+      icon = "Interface\\AddOns\\FarmPlanner\\Media\\MinimapLogo.tga",
       OnClick = function(_, button)
         if button == "RightButton" then
           FP.Map.Clear()

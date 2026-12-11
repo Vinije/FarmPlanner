@@ -67,7 +67,7 @@ function UI.RefreshArt()
   end
   f.previewArt:Show()
   local okBg = f.bgArt:SetMap(mapId, f:GetWidth() - 8, f:GetHeight() - 8)
-  if okBg then f.bgArt:Show() else f.bgArt:Hide() end
+  if okBg and FP.RouteView.Settings().backdrop then f.bgArt:Show() else f.bgArt:Hide() end
   local ok = f.previewArt:SetMap(mapId, L.MAP_W, L.MAP_H)
   -- the map keeps its proportions, so shrink the border and the clip to it and centre the result
   local art = f.previewArt
@@ -128,8 +128,8 @@ end
 -- Builds the preview widgets on the window f.
 function UI.BuildPreview(f)
   -- the selected zone's map, dimmed, behind everything else
-  f.bgArt = FP.MapArt.Create(f, "cover", 0.28)
-  f.bgArt.clip:SetPoint("TOPLEFT", 4, -4)
+  f.bgArt = FP.MapArt.Create(f, "cover", 0.14)
+  f.bgArt.clip:SetPoint("TOPLEFT", 4, -(L.HEADER_H + 2))
   f.bgArt.clip:SetPoint("BOTTOMRIGHT", -4, 4)
   f.bgArt.clip:Hide()
 

@@ -16,8 +16,7 @@ end
 
 function F.Distance(d)
   if not d then return "other continent or unknown" end
-  if d >= 1000 then return string.format("%.1f km", d / 1000) end
-  return string.format("%.0f yd", d)
+  return FP.Units.Distance(d)
 end
 
 function F.Level(n)
@@ -33,6 +32,19 @@ function F.ButtonLabel(i, a)
     return string.format("Vendor: %s (%s)", a.vendor.name, a.distance and F.Distance(a.distance) or "far")
   end
   return string.format("%s %.0f%%", a.zoneName, a.chance * 100)
+end
+
+-- Two lines for a result card: the title (vendor or place) and what it yields.
+function F.Card(i, a)
+  if a.kind == "vendor" then
+    return a.vendor.name, a.distance and F.Distance(a.distance) or "far away"
+  end
+  local title = a.label or a.zoneName or F.ZoneName(a)
+  if a.btn and not a.chance then return a.btn, "" end
+  local parts = {}
+  if a.chance then parts[#parts + 1] = F.Chance(a.chance) .. " drop" end
+  if a.perHour then parts[#parts + 1] = string.format("~%.0f/h", a.perHour) end
+  return title, table.concat(parts, "  ?  ")
 end
 
 -- Tooltip title for a result button.

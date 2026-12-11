@@ -70,18 +70,19 @@ local function newCategory(parent, name, store, apply)
   end
 
   -- a button that steps through list; fmt(index) names the current choice
-  function c:cycle(label, key, list, fmt, tooltip)
-    local b = CreateFrame("Button", nil, self.frame, "UIPanelButtonTemplate")
+  function c:cycle(label, key, list, fmt, tooltip, store)
+    store = store or c.store
+    local b = FP.Widgets.NewButton(self.frame)
     b:SetSize(COL_W - 10, 22)
     place(b, ROW_H + 2)
     b:SetScript("OnClick", function()
-      local s = c.store()
-      s[key] = s[key] % #list + 1
+      local s = store()
+      s[key] = (s[key] or 1) % #list + 1
       c.apply()
       b:SetText(label .. ": " .. fmt(s[key]))
     end)
     if tooltip then tip(b, tooltip) end
-    self.refreshers[#self.refreshers + 1] = function() b:SetText(label .. ": " .. fmt(c.store()[key])) end
+    self.refreshers[#self.refreshers + 1] = function() b:SetText(label .. ": " .. fmt(store()[key] or 1)) end
   end
 
   -- a slider for a number setting; fmt(value) writes the value
@@ -95,7 +96,7 @@ local function newCategory(parent, name, store, apply)
 
   -- a plain button; the page is refreshed afterwards
   function c:button(text, onClick, tooltip)
-    local b = CreateFrame("Button", nil, self.frame, "UIPanelButtonTemplate")
+    local b = FP.Widgets.NewButton(self.frame)
     b:SetSize(COL_W - 10, 22)
     place(b, ROW_H + 2)
     b:SetText(text)
@@ -122,11 +123,11 @@ end
 function S.Create(parent)
   local R = FP.RouteView
   local p = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-  p:SetPoint("TOPLEFT", 8, -40)
+  p:SetPoint("TOPLEFT", 8, -(FP.Layout.HEADER_H + 2))
   p:SetPoint("BOTTOMRIGHT", -8, 8)
   p:SetFrameLevel(parent:GetFrameLevel() + 50)
   p:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background" })
-  p:SetBackdropColor(0.08, 0.08, 0.08, 1)
+  p:SetBackdropColor(FP.Layout.PAGE_BG[1], FP.Layout.PAGE_BG[2], FP.Layout.PAGE_BG[3], 1)
   p:EnableMouse(true)
   p:Hide()
 
@@ -134,7 +135,7 @@ function S.Create(parent)
   title:SetPoint("TOPLEFT", 14, -8)
   title:SetText("Settings")
 
-  local back = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+  local back = FP.Widgets.NewButton(p)
   back:SetSize(120, 24)
   back:SetPoint("TOPRIGHT", -14, -8)
   back:SetText("Close settings")
@@ -172,6 +173,7 @@ function S.Create(parent)
     "How strongly the inside of an area is coloured.")
   routeCheck(c, "Draw the outline", "areaEdge", "The edge line of the areas.")
   routeCheck(c, "Show labels and numbers", "areaLabels", "Names on the world map and numbers on the preview.")
+  routeCheck(c, "Dim zone map behind the window", "backdrop", "Draws a faint, colourless map of the selected zone behind the whole window. Off keeps every page one flat dark colour.")
   c:column()
   c:heading("Colours")
   c:cycle("Colour mode", "areaMode", R.AREA_MODES, function(i) return R.AREA_MODES[i] end,
@@ -205,6 +207,18 @@ function S.Create(parent)
 
   -- ----- General -------------------------------------------------------------------------------------
   c = category("General")
+  c:heading("Units")
+  c:check("Show distances in meters (instead of yards)", function() return FP.Units.IsMetric() end,
+    function(v)
+      FP.Units.SetMetric(v)
+      if FP.UI.frame then FP.UI.RenderDetails() end
+      if FP.JourneyHud.RefreshInfo then FP.JourneyHud.RefreshInfo() end
+    end,
+    "The game works in yards. Turn this on to see meters (1 yard = 0.9144 m) in results, the Travel tab and the journey panel.")
+  c:heading("Session window")
+  c:cycle("Show the session window", "hudMode", FP.Session.HUD_MODES, function(i) return FP.Session.HUD_MODES[i] end,
+    "When a session starts: shown when you navigate or start one (close it any time). Always: also shown at login. Never: only /farm hud opens it.",
+    function() return FP.DB.Get() end)
   c:heading("Tooltips")
   c:check("Show a \"farm here\" line on item tooltips", function() return not FP.DB.Get().noTooltip end,
     function(v) FP.DB.Get().noTooltip = (not v) or nil end,
@@ -221,7 +235,7 @@ function S.Create(parent)
     p.current = i
   end
   for i, cat in ipairs(cats) do
-    local b = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    local b = FP.Widgets.NewButton(p)
     b:SetSize(LIST_W, 26)
     b:SetPoint("TOPLEFT", 16, -52 - (i - 1) * 30)
     b:SetText(cat.name)

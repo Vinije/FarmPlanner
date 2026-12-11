@@ -26,9 +26,10 @@ function UI.RenderDetails()
   for i, b in ipairs(f.areaButtons) do
     local area = state.result and state.result.areas[i]
     if area then
-      b:SetText(F.ButtonLabel(i, area))
+      b.title:SetText((F.Card(i, area)))
+      b.sub:SetText(select(2, F.Card(i, area)))
       b:Show()
-      if i == state.areaIdx then b:LockHighlight() else b:UnlockHighlight() end
+      b:SetSelected(i == state.areaIdx)
     else
       b:Hide()
     end
@@ -40,7 +41,11 @@ function UI.RenderDetails()
   f.startButton:SetEnabled(hasArea and state.item ~= nil and a.kind ~= "vendor")
   f.favButton:SetEnabled(state.item ~= nil)
   if state.item then
-    f.favButton:SetText(FP.Plan.IsFavorite(state.item.id) and "Unfavourite" or "Favourite")
+    -- lit gold only for a favourite; otherwise a dim outline
+    local fav = FP.Plan.IsFavorite(state.item.id)
+    f.favButton:SetIcon(fav and "FavouriteOn" or "Favourite")
+    f.favButton.icon:SetDesaturated(not fav)
+    f.favButton.icon:SetAlpha(fav and 1 or 0.6)
   end
 
   f.details:SetText(Details.Text(state, a))
@@ -82,7 +87,8 @@ function UI.SelectedDestination()
   if not a then return nil end
   local label = a.kind == "vendor" and a.vendor.name
     or ((state.item and state.item.name or "Farm area") .. " - " .. (a.zoneName or F.ZoneName(a)))
-  return { name = label, m = a.mapId, x = a.tx, y = a.ty }
+  -- rx, ry, ax, ay: the farm area itself (centre and size), so the Travel tab can show it on its map
+  return { name = label, m = a.mapId, x = a.tx, y = a.ty, rx = a.rx, ry = a.ry, ax = a.x, ay = a.y }
 end
 
 -- The "Navigate" button: plans the way (hearthstone, flights, boats, riding) and starts a journey. The journey
@@ -92,6 +98,8 @@ function UI.StartJourney()
   if not a or not state.item then return end
   UI.PushToMap()
   FP.Journey.StartFor(a, state.item)
+  -- the Travel tab shows the route and the map for the selected area; the journey panel guides on screen
+  UI.frame.selectTab("travel")
 end
 
 -- The "Start session" button: counts from now, without travelling first.
@@ -114,7 +122,7 @@ function UI.BuildResults(f)
 
   f.summary = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   f.summary:SetPoint("TOPLEFT", x, L.SUMMARY_Y)
-  f.summary:SetSize(300, 34)
+  f.summary:SetSize(260, 34)
   f.summary:SetJustifyH("LEFT")
   f.summary:SetJustifyV("TOP")
 
@@ -125,11 +133,11 @@ function UI.BuildResults(f)
   f.details:SetJustifyV("TOP")
   f.details:SetSpacing(2)
 
-  -- one button per result
+  -- one card per result: the destination icon, the place or vendor and what it yields
   f.areaButtons = {}
-  for i = 1, 9 do
+  for i = 1, L.AREA_BTN_COUNT do
     local col, row = (i - 1) % L.AREA_BTN_COLS, math.floor((i - 1) / L.AREA_BTN_COLS)
-    local b = W.Button(f, "", L.AREA_BTN_X + col * L.AREA_BTN_COL, L.AREA_BTN_Y - row * L.AREA_BTN_ROW,
+    local b = W.Card(f, L.AREA_BTN_X + col * L.AREA_BTN_COL, L.AREA_BTN_Y - row * L.AREA_BTN_ROW,
       L.AREA_BTN_W, L.AREA_BTN_H, function() UI.SelectArea(i) end)
     b:SetScript("OnEnter", function(self)
       local a = state.result and state.result.areas[i]
@@ -142,27 +150,29 @@ function UI.BuildResults(f)
     f.areaButtons[i] = b
   end
 
-  -- big buttons at the bottom of the right column
-  local function actionButton(text, bx, onClick)
-    return W.Button(f, text, bx, L.BOTTOM_BTN_Y, 96, 26, onClick, nil, "BOTTOMLEFT")
+  -- icon buttons at the bottom of the right column (the tooltip says what they do)
+  local function actionButton(icon, bx, onClick, tip)
+    return W.IconButton(f, icon, L.MAIN_BTN, bx, L.BOTTOM_BTN_Y, onClick, tip, "BOTTOMLEFT")
   end
-  f.mapButton = actionButton("Show on map", x, function()
+  local side = L.SECTION_SIDE
+  local first = side.x + (side.w - (2 * L.MAIN_BTN + L.MAIN_BTN_GAP)) / 2
+  f.mapButton = actionButton("MapPin", first, function()
     local a = UI.CurrentArea()
     if not a then return end
     UI.PushToMap()
     Map.OpenZone(a.mapId)
-  end)
-  f.goButton = actionButton("Navigate", x + 100, UI.StartJourney)
-  actionButton("Clear", x + 200, function() Map.Clear() end)
+  end, "Show on the world map: opens the map at the selected area and marks it.")
+  f.goButton = actionButton("Navigate", first + L.MAIN_BTN + L.MAIN_BTN_GAP, UI.StartJourney,
+    "Navigate: plans the way (hearthstone, flights, boats, riding) and guides you step by step. The session starts when you arrive.")
 
   -- smaller buttons under the result buttons
   local y = L.ACTION_Y
-  f.favButton = W.Button(f, "Favourite", 14, y, 96, 22, function()
+  f.favButton = W.IconButton(f, "Favourite", L.FAV_SIZE, -18, -74, function()
     if not state.item then return end
     FP.Plan.ToggleFavorite(state.item.id)
     UI.RenderDetails()
     if Data.CATEGORIES[state.catIdx].key == "fav" then UI.FiltersChanged() end
-  end, "Mark this item as a favourite. Use the Favourites category next to the search box to find it quickly.")
-  f.startButton = W.Button(f, "Start session", 112, y, 110, 22, UI.StartSessionHere,
+  end, "Favourite this item. Click again to remove it. Use the Favourites category next to the search box to find it quickly.", "TOPRIGHT")
+  f.startButton = W.Button(f, "Start session", 14, y, 110, 22, UI.StartSessionHere,
     "Start counting a farming session right now (time, drops, xp and gold) without travelling first. You can also stop and start it from the Session HUD.")
 end

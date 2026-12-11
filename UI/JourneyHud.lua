@@ -22,8 +22,7 @@ local function s() return J.Settings() end
 -- Pure helpers (also used by the tests)
 -- ---------------------------------------------------------------------------
 local function distanceText(yards)
-  if yards >= 1000 then return string.format("%.1f km", yards / 1000) end
-  return string.format("%.0f yd", yards)
+  return FP.Units.Distance(yards)
 end
 
 -- "320 yd NE" for a step with a waypoint in the zone the player is in; otherwise a short note or "".
@@ -93,11 +92,7 @@ local function build()
   f.counter:SetPoint("TOPRIGHT", -32, -8)
   f.counter:SetJustifyH("RIGHT")
 
-  f.close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-  f.close:SetSize(22, 22)
-  f.close:SetPoint("TOPRIGHT", 2, 2)
-  f.close:SetScript("OnClick", function() J.Stop() end)
-  W.Tip(f.close, "Stop the journey.")
+  f.close = W.CloseButton(f, -4, -4, 20, function() FP.UI.StopJourney() end, "Stop the journey")
 
   -- one-step view
   f.step = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")

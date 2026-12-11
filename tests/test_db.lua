@@ -44,5 +44,13 @@ test("the removed shopping list is deleted from old profiles", function()
   eq(DB.Get().dbVersion, 2)
 end)
 
+test("distances show in yards or meters as chosen", function()
+  FP.Units.SetMetric(false)
+  eq(FP.Units.Distance(320), "320 yd")
+  FP.Units.SetMetric(true)
+  eq(FP.Units.Distance(320), "293 m")
+  eq(FP.Units.Distance(2000), "1.8 km")
+  FP.Units.SetMetric(false)
+end)
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

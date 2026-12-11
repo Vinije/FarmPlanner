@@ -56,6 +56,7 @@ function MA.Create(parent, mode, alpha)
       if not t then
         t = map:CreateTexture(nil, "ARTWORK")
         if alpha then t:SetAlpha(alpha) end
+        if self.mode == "cover" and t.SetDesaturated then t:SetDesaturated(true) end   -- a dim, colourless backdrop
         self.tiles[i] = t
       end
       local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
