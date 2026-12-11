@@ -275,7 +275,7 @@ function H.Toggle()
   local st = s()
   st.enabled = not st.enabled
   H.Refresh()
-  DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r the journey on screen is " .. (st.enabled and "on." or "off."))
+  DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "the journey on screen is " .. (st.enabled and "on." or "off."))
   J.PrintSteps()
 end
 

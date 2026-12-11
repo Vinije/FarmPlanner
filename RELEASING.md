@@ -1,4 +1,4 @@
-# Releasing FarmPlanner
+# Releasing Farm & Travel Advisor
 
 ## One-time setup
 

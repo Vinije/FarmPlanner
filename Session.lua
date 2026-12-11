@@ -262,7 +262,7 @@ function S.FormatTime(secs)
 end
 
 local function chat(msg)
-  DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. msg)
+  DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. msg)
 end
 
 function S.Announce(msg) chat(msg) end
@@ -367,7 +367,7 @@ function S.RefreshHUD()
   if not hud or not hud:IsShown() then return end
   local s = S.Snapshot()
   if not s then
-    hud.title:SetText("FarmPlanner session")
+    hud.title:SetText("Farming session")
     hud.text:SetText("No active session.\nPick an area and press Navigate (the session starts when you arrive), or press Start session in the window.")
     hud.primary:Hide()
     hud.stop:Hide()

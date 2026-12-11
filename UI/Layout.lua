@@ -25,7 +25,7 @@ FP.Layout = {
   BOTTOM_BTN_Y = 16,
 
   -- header row
-  TABS_X = 140, TAB_W = 80, TAB_STEP = 84,
-  BUSY_X = 316,
+  TABS_X = 225, TAB_W = 80, TAB_STEP = 84,
+  BUSY_X = 400,
   HEADER_Y = -44,
 }

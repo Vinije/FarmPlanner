@@ -258,7 +258,7 @@ if driver then
     local ok, err = pcall(update)
     if not ok and not R.failed then
       R.failed = true
-      DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r minimap route error: " .. tostring(err))
+      DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "minimap route error: " .. tostring(err))
     end
   end)
 end

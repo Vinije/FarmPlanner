@@ -20,7 +20,7 @@ UI.frame = nil       -- the main window, once built
 UI.lastReset = nil   -- when the caches were last cleared
 
 function UI.Chat(msg)
-  DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. msg)
+  DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. msg)
 end
 
 -- The selected result area, or nil.

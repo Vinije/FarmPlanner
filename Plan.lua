@@ -14,7 +14,7 @@ local function db()
 end
 
 local function chat(msg)
-  DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. msg)
+  DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. msg)
 end
 Plan.Say = chat
 
@@ -139,7 +139,7 @@ local function tooltipLine(tt, id)
   if not Data.IsAvailable() or db().noTooltip then return end
   local best = Planner.SuggestCached(id)
   if best then
-    tt:AddLine(string.format("|cff33ff99FarmPlanner:|r %s, ~%.0f/h (%.0f%% per kill)",
+    tt:AddLine(string.format(FP.PREFIX .. "%s, ~%.0f/h (%.0f%% per kill)",
       best.zone.name, best.area.perHour, best.area.chance * 100))
     tt:Show()
   elseif best == nil and IsShiftKeyDown and IsShiftKeyDown() then
@@ -147,7 +147,7 @@ local function tooltipLine(tt, id)
       searching = true
       Planner.SuggestAsync(id, nil, function() searching = false end)
     end
-    tt:AddLine("|cff33ff99FarmPlanner:|r searching... hover again in a moment.")
+    tt:AddLine(FP.PREFIX .. "searching... hover again in a moment.")
     tt:Show()
   end
 end

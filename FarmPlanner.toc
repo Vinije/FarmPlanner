@@ -1,16 +1,17 @@
 ## Interface: 16001
-## Title: FarmPlanner
-## Notes: Pick a zone and an item, see where it is most likely to drop, mark the area on the map and navigate there.
+## Title: Farm & Travel Advisor
+## Notes: Find the best place to get any item (farm area, herbs, ore, vendor), get guided there step by step, and track your farming sessions.
 ## Author: Vinitskej
 ## Version: @project-version@
 ## OptionalDeps: LootInsight, TomTom, OneForAll, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
 ## SavedVariables: FarmPlannerDB
-## IconTexture: Interface\Icons\INV_Misc_Map_01
+## IconTexture: Interface\AddOns\FarmPlanner\Media\Logo.tga
 ## X-Curse-Project-ID: 1866222
 
 embeds.xml
 
 # core services
+Meta.lua
 Jobs.lua
 Spinner.lua
 DB.lua

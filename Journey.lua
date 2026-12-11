@@ -46,7 +46,7 @@ local journey, ticker
 local listeners = {}
 
 local function chat(msg)
-  DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. msg)
+  DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. msg)
 end
 
 local function changed()

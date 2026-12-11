@@ -1,8 +1,8 @@
-# FarmPlanner
+# Farm & Travel Advisor
 
-**Pick a zone, pick an item, and FarmPlanner tells you where to get it, marks the area on your map and walks you there.**
+**Search an item, see where to get it, and get guided there step by step.**
 
-FarmPlanner is a World of Warcraft Forever addon for people who farm. Instead of guessing which mobs drop what, you choose what you need and it shows the places with the highest density of useful spawns, plus the nearest vendor that sells it, the best herb and ore spots, and a live session tracker with gold per hour.
+Farm & Travel Advisor is a World of Warcraft Forever addon for people who farm and travel. (In the game files the addon folder, the `.toc` file and the `/farmplanner` command keep the short name `FarmPlanner`.) Instead of guessing which mobs drop what, you choose what you need and it shows the places with the highest density of useful spawns, plus the nearest vendor that sells it, the best herb and ore spots, and a live session tracker with gold per hour.
 
 ![Main window](docs/screenshots/main-window.png)
 
@@ -110,7 +110,7 @@ When your journey to a drop or gathering area ends, the session starts and the H
 | `/farm history` | Open the session history window (`/farm history chat` prints the last 5 in chat) |
 | `/farm clear` | Remove map marks and the waypoint |
 | `/farm where` | Print your map id, coordinates and known spawn count (for checking data) |
-| `/farm debug` | Print what data FarmPlanner found (useful for bug reports) |
+| `/farm debug` | Print what data the addon found (useful for bug reports) |
 
 ## How the numbers work
 
@@ -177,7 +177,7 @@ Review the diff, commit and release. The build of the source data is recorded in
 
 ## Credits and licence
 
-FarmPlanner is released under the **GNU GPL v3** (see `LICENSE`).
+Farm & Travel Advisor is released under the **GNU GPL v3** (see `LICENSE`).
 
 - Vendor, gathering, drop-chance, level and item-name data are derived from [Forever Item Finder](https://www.curseforge.com/wow) (GPL-3.0).
 - Spawn and drop lists come from [LootInsight](https://www.curseforge.com/wow), which in turn uses public Wowhead Forever captures.

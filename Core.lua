@@ -13,9 +13,9 @@ SlashCmdList["FARMPLANNER"] = function(raw)
     return
   elseif msg == "clear" then
     FP.Map.Clear()
-    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r map marks and waypoint cleared.")
+    DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "map marks and waypoint cleared.")
   elseif msg == "debug" then
-    local say = function(s) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. s) end
+    local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
     local loaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("LootInsight")
     say("LootInsight loaded: " .. tostring(loaded) .. ", data available: " .. tostring(FP.Data.IsAvailable()))
     local ok, zones = pcall(FP.Data.GetZones)
@@ -25,23 +25,23 @@ SlashCmdList["FARMPLANNER"] = function(raw)
   elseif msg == "where" then
     local m, x, y = FP.Vendors.PlayerPosition()
     if not m then
-      DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r position unknown here.")
+      DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "position unknown here.")
     else
       local n = 0
       for _, pts in pairs(FP.Data.GetSpawns(m)) do n = n + #pts end
-      DEFAULT_CHAT_FRAME:AddMessage(string.format("|cff33ff99FarmPlanner:|r map %d (%s) at %.1f, %.1f; %d known spawn points on this map.",
+      DEFAULT_CHAT_FRAME:AddMessage(string.format(FP.PREFIX .. "map %d (%s) at %.1f, %.1f; %d known spawn points on this map.",
         m, FP.Data.ZoneName(m) or "?", x * 100, y * 100, n))
     end
   elseif msg == "hud" then
     FP.Session.ToggleHUD()
   elseif msg == "stop" then
-    if not FP.Session.Stop() then DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r no active session.") end
+    if not FP.Session.Stop() then DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "no active session.") end
   elseif msg == "history" then
     FP.History.Toggle()
   elseif msg == "history chat" then
     FP.Session.PrintHistory(5)
   elseif msg == "help" then
-    local say = function(s) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99FarmPlanner:|r " .. s) end
+    local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
     say("/farm  open the window;  /farm <item name or link>  search an item worldwide;  /farm go <item>  guide me to the best spot")
     say("/farm journey  show or hide the journey on screen;  /farm next, /farm back  move between steps;  /farm stopjourney  cancel it;  /farm start  start a session now")
     say("/farm route <place>  fastest way there;  /farm travel  open the Travel tab;  /farm minimap  route display settings;  /farm fav <item>, /farm recent, /farm tooltip, /farm hud, /farm stop, /farm history, /farm clear")
@@ -85,10 +85,10 @@ loader:SetScript("OnEvent", function(self, _, name)
   local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
   local icon = LibStub and LibStub("LibDBIcon-1.0", true)
   if ldb and icon then
-    local obj = ldb:NewDataObject("FarmPlanner", {
+    local obj = ldb:NewDataObject("FarmPlanner", {   -- the key stays: it names the saved minimap position
       type = "launcher",
-      text = "FarmPlanner",
-      icon = "Interface\\Icons\\INV_Misc_Map_01",
+      text = FP.NAME,
+      icon = "Interface\\AddOns\\FarmPlanner\\Media\\Logo.tga",
       OnClick = function(_, button)
         if button == "RightButton" then
           FP.Map.Clear()
@@ -97,7 +97,7 @@ loader:SetScript("OnEvent", function(self, _, name)
         end
       end,
       OnTooltipShow = function(tt)
-        tt:AddLine("FarmPlanner")
+        tt:AddLine(FP.NAME)
         tt:AddLine("Left-click: open", 1, 1, 1)
         tt:AddLine("Right-click: clear map marks", 1, 1, 1)
       end,
