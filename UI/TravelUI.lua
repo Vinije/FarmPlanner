@@ -306,7 +306,7 @@ function TU.Create(parent, hooks)
   p.destDot:SetFrameLevel(p.mapArt.map:GetFrameLevel() + 6)
   p.destDot.tex = p.destDot:CreateTexture(nil, "OVERLAY")
   p.destDot.tex:SetAllPoints()
-  p.destDot.tex:SetTexture(FP.Widgets.ICON_PATH .. "MapPin.tga")
+  p.destDot.tex:SetTexture(FP.Widgets.ICON_PATH .. "MapPinSmall.tga")
   p.destDot:Hide()
 
   local click = CreateFrame("Button", nil, p.mapArt.map)

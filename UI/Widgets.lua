@@ -132,13 +132,9 @@ function W.IconButton(parent, icon, size, x, y, onClick, tooltip, point)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(size, size)
   b:SetPoint(point or "TOPLEFT", x, y)
-  b.plate = b:CreateTexture(nil, "BACKGROUND")
-  b.plate:SetAllPoints()
-  b.plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 1)
-  b.border = addBorder(b, EDGE)
+  -- the icons carry their own plate and frame, so the picture fills the whole button
   b.icon = b:CreateTexture(nil, "ARTWORK")
-  b.icon:SetPoint("TOPLEFT", 2, -2)
-  b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+  b.icon:SetAllPoints()
   function b:SetIcon(name) self.icon:SetTexture(name:find("^Interface") and name or (W.ICON_PATH .. name .. ".tga")) end
   b:SetIcon(icon)
   b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
@@ -151,8 +147,6 @@ function W.IconButton(parent, icon, size, x, y, onClick, tooltip, point)
     setEnabled(self, enabled)
     if self.icon.SetDesaturated then self.icon:SetDesaturated(not enabled) end
     self.icon:SetAlpha(enabled and 1 or 0.45)
-    local e = enabled and EDGE or EDGE_DIM
-    self.border:SetColor(e[1], e[2], e[3])
   end
   return b
 end
