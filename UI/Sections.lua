@@ -14,8 +14,7 @@ local function section(f, r)
   local box = CreateFrame("Frame", nil, f, "BackdropTemplate")
   box:SetPoint("TOPLEFT", r.x, r.y)
   box:SetSize(r.w, r.h)
-  box:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-  box:SetBackdropBorderColor(unpack(BORDER))
+  FP.Widgets.GoldFrame(box, true)
   return box
 end
 

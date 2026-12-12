@@ -23,6 +23,7 @@ R.AREA_MODES = { "By type", "Single colour" }
 local DEFAULTS = {
   minimap = false, dots = true, world = false, preview = false, color = 2, width = 2, alpha = 3, shape = 1,
   areaFill = 3, areaEdge = true, areaLabels = true, areaMode = 1,
+  pathMinimap = false, pathWorld = false,   -- the walking path of the journey step (needs Shortest Path Forever)
   backdrop = false,    -- a dimmed map of the zone behind the whole window
 }
 
@@ -249,6 +250,93 @@ local function update()
   end
 end
 
+-- The walking path of the current journey step (from Shortest Path Forever), as an open line on the minimap.
+local basisCache = {}
+local function basis(mapId)
+  local b = basisCache[mapId]
+  if b ~= nil then return b or nil end
+  local V = FP.Vendors
+  local c0, ax, ay = V.WorldPos(mapId, 0, 0)
+  local c1, bx, by = V.WorldPos(mapId, 1, 0)
+  local c2, cx, cy = V.WorldPos(mapId, 0, 1)
+  if not (c0 and c0 == c1 and c0 == c2) then basisCache[mapId] = false return nil end
+  local function unit(dx, dy)
+    local l = math.sqrt(dx * dx + dy * dy)
+    if l == 0 then return nil end
+    return dx / l, dy / l
+  end
+  local ex, ey = unit(bx - ax, by - ay)
+  local sx, sy = unit(cx - ax, cy - ay)
+  if not (ex and sx) then basisCache[mapId] = false return nil end
+  b = { cont = c0, ex = ex, ey = ey, sx = sx, sy = sy }
+  basisCache[mapId] = b
+  return b
+end
+
+local function hidePath()
+  if not overlay or not overlay.plines then return end
+  for _, l in ipairs(overlay.plines) do l:Hide() end
+end
+
+local function updatePath()
+  local s = R.Settings()
+  local path = s.pathMinimap and FP.Paths and FP.Paths.Get()
+  if not path then hidePath() return end
+  local ov = ensureOverlay()
+  if not ov then return end
+  ov.plines = ov.plines or {}
+  local b = basis(path.map)
+  local pm, px, py = FP.Vendors.PlayerPosition()
+  if not (b and pm) then hidePath() return end
+  local pc, pwx, pwy = FP.Vendors.WorldPos(pm, px, py)
+  if not pc or pc ~= b.cont then hidePath() return end
+  if not path.world then
+    path.world = {}
+    for i, p in ipairs(path.pts) do
+      local _, wx, wy = FP.Vendors.WorldPos(path.map, p.x, p.y)
+      path.world[i] = { wx = wx, wy = wy }
+    end
+  end
+  local zoom = Minimap:GetZoom() or 0
+  local yards = ((IsIndoors and IsIndoors()) and INDOOR or OUTDOOR)[zoom + 1] or OUTDOOR[1]
+  local radiusPx = Minimap:GetWidth() / 2
+  local k = radiusPx / (yards / 2)
+  local f = cvarRotate() and GetPlayerFacing and GetPlayerFacing() or 0
+  local sin, cos = math.sin(f), math.cos(f)
+  local square = s.shape == 2
+  local _, _, _, a = R.Color()
+  local thick = R.Width() + 1
+  local pos = {}
+  for i, p in ipairs(path.world) do
+    if not p.wx then hidePath() return end
+    local dx, dy = p.wx - pwx, p.wy - pwy
+    local east = dx * b.ex + dy * b.ey
+    local north = -(dx * b.sx + dy * b.sy)
+    pos[i] = { (east * cos + north * sin) * k, (-east * sin + north * cos) * k }
+  end
+  local n = #pos - 1
+  for i = 1, math.max(n, #ov.plines) do
+    local ln = ov.plines[i]
+    local shown = false
+    if i <= n then
+      local x0, y0, x1, y1 = clip(pos[i][1], pos[i][2], pos[i + 1][1], pos[i + 1][2], radiusPx - 2, square)
+      if x0 then
+        if not ln then
+          ln = ov:CreateLine(nil, "OVERLAY")
+          ov.plines[i] = ln
+        end
+        ln:SetThickness(thick)
+        ln:SetColorTexture(0.3, 0.85, 1, a)
+        ln:SetStartPoint("CENTER", Minimap, x0, y0)
+        ln:SetEndPoint("CENTER", Minimap, x1, y1)
+        ln:Show()
+        shown = true
+      end
+    end
+    if ln and not shown then ln:Hide() end
+  end
+end
+
 local driver = CreateFrame and CreateFrame("Frame")
 if driver then
   local acc = 0
@@ -256,6 +344,7 @@ if driver then
     acc = acc + dt
     if acc < TICK then return end
     acc = 0
+    pcall(updatePath)
     local ok, err = pcall(update)
     if not ok and not R.failed then
       R.failed = true

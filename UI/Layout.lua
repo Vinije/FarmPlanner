@@ -23,7 +23,7 @@ FP.Layout = {
   SUMMARY_Y = -90,
   FILTER_Y = -126,
   DETAILS_Y = -214, DETAILS_W = 300, DETAILS_H = 420,
-  BOTTOM_BTN_Y = 16, MAIN_BTN = 56, MAIN_BTN_GAP = 20,   -- Navigate and Show on map, centred at the bottom of the side column
+  BOTTOM_BTN_Y = 16, MAIN_BTN = 44, MAIN_BTN_GAP = 16,   -- Navigate and Show on map, centred at the bottom of the side column
   FAV_SIZE = 30,
 
   -- header: logo and name on a dark strip, then the tabs

@@ -13,6 +13,7 @@ local function vendorLines(a)
     string.format("|cff4db3ffVendor|r  |cffffffff%s|r", a.vendor.name),
     string.format("%s  (%.1f, %.1f)", F.ZoneName(a), a.x * 100, a.y * 100),
     "Distance: " .. F.Distance(a.distance),
+    F.StockLine(a),
   }
   if side then lines[#lines + 1] = "|cff9d9d9d" .. side .. "|r" end
   return lines

@@ -136,12 +136,10 @@ local function build()
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
   f:SetBackdrop({
     bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-    tile = true, tileSize = 16, edgeSize = 16,
-    insets = { left = 4, right = 4, top = 4, bottom = 4 },
+    tile = true, tileSize = 16,
   })
   f:SetBackdropColor(L.PAGE_BG[1], L.PAGE_BG[2], L.PAGE_BG[3], 1)
-  f:SetBackdropBorderColor(0.45, 0.38, 0.2, 1)
+  W.GoldFrame(f)
   f:Hide()
   table.insert(UISpecialFrames, "FarmPlannerFrame")
 

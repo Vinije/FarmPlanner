@@ -306,11 +306,10 @@ local function buildHUD()
   end)
   f:SetBackdrop({
     bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-    tile = true, tileSize = 16, edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    tile = true, tileSize = 16,
   })
   f:SetBackdropColor(0.05, 0.05, 0.05, 0.85)
+  FP.Widgets.GoldFrame(f, true)
 
   local pos = db().hudPos
   f:ClearAllPoints()

@@ -72,7 +72,7 @@ function UI.RefreshArt()
   -- the map keeps its proportions, so shrink the border and the clip to it and centre the result
   local art = f.previewArt
   local w, h = ok and art.w or L.MAP_W, ok and art.h or L.MAP_H
-  f.preview:SetSize(w + 4, h + 4)
+  f.preview:SetSize(w + 6, h + 6)
   f.preview:ClearAllPoints()
   f.preview:SetPoint("TOPLEFT", L.LEFT + (L.MAP_W - w) / 2, L.MAP_Y)
   art.clip:SetSize(w, h)
@@ -133,7 +133,7 @@ function UI.BuildPreview(f)
   f.bgArt.clip:SetPoint("BOTTOMRIGHT", -4, 4)
   f.bgArt.clip:Hide()
 
-  f.preview = FP.Widgets.Panel(f, L.MAP_W + 4, L.MAP_H + 4, 0.7, 12)
+  f.preview = FP.Widgets.Panel(f, L.MAP_W + 6, L.MAP_H + 6, 0.7, 12)
   f.preview:SetPoint("TOPLEFT", L.LEFT, L.MAP_Y)
   f.previewArt = FP.MapArt.Create(f.preview, "fit")
   f.previewArt.markers = {}
@@ -154,7 +154,7 @@ function UI.BuildPreview(f)
     acc = 0
     updatePlayerDot()
   end)
-  f.previewArt.clip:SetPoint("TOPLEFT", 2, -2)
+  f.previewArt.clip:SetPoint("TOPLEFT", 3, -3)
   f.previewArt.clip:SetSize(L.MAP_W, L.MAP_H)
   f.previewHint = f.preview:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.previewHint:SetPoint("CENTER")

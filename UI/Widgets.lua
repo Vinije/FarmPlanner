@@ -10,10 +10,56 @@ local ROW_H = W.ROW_H
 
 local BACKDROP = {
   bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-  edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
   tile = true, tileSize = 16,
-  insets = { left = 3, right = 3, top = 3, bottom = 3 },
 }
+
+-- The frame style of the icons: a dark outline, a gold bevel and a light inner edge, with gold studs in the corners of
+-- big windows. W.GoldFrame(frame) draws 4 px inside the frame's edge (3 px for W.GoldFrame(frame, true), thin and
+-- without studs, for small panels and sections). The backdrop of the frame must have no edge of its own.
+local RINGS_BIG = {
+  { 1, { 0.04, 0.03, 0.01, 1 } },
+  { 1, { 0.78, 0.6, 0.2, 1 } },
+  { 1, { 0.58, 0.43, 0.14, 1 } },
+  { 1, { 0.96, 0.82, 0.42, 0.9 } },
+}
+local RINGS_THIN = {
+  { 1, { 0.04, 0.03, 0.01, 1 } },
+  { 1, { 0.7, 0.54, 0.19, 1 } },
+  { 1, { 0.2, 0.15, 0.06, 1 } },
+}
+
+function W.GoldFrame(frame, thin)
+  local inset = 0
+  for _, ring in ipairs(thin and RINGS_THIN or RINGS_BIG) do
+    local c = ring[2]
+    local function line(p1, p2, w, h, x1, y1, x2, y2)
+      local t = frame:CreateTexture(nil, "BORDER")
+      t:SetPoint(p1, x1, y1)
+      t:SetPoint(p2, x2, y2)
+      if w then t:SetWidth(w) end
+      if h then t:SetHeight(h) end
+      t:SetColorTexture(c[1], c[2], c[3], c[4])
+    end
+    local i = inset
+    line("TOPLEFT", "TOPRIGHT", nil, 1, i, -i, -i, -i)
+    line("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1, i, i, -i, i)
+    line("TOPLEFT", "BOTTOMLEFT", 1, nil, i, -i, i, i)
+    line("TOPRIGHT", "BOTTOMRIGHT", 1, nil, -i, -i, -i, i)
+    inset = inset + ring[1]
+  end
+  if not thin then
+    for _, corner in ipairs({ { "TOPLEFT", 1, -1 }, { "TOPRIGHT", -1, -1 }, { "BOTTOMLEFT", 1, 1 }, { "BOTTOMRIGHT", -1, 1 } }) do
+      local stud = frame:CreateTexture(nil, "ARTWORK")
+      stud:SetSize(7, 7)
+      stud:SetPoint(corner[1], corner[2], corner[3])
+      stud:SetColorTexture(0.96, 0.8, 0.36, 1)
+      local pit = frame:CreateTexture(nil, "OVERLAY")
+      pit:SetSize(3, 3)
+      pit:SetPoint("CENTER", stud, "CENTER")
+      pit:SetColorTexture(0.45, 0.32, 0.08, 1)
+    end
+  end
+end
 
 function W.Matches(text, filter)
   return filter == "" or text:lower():find(filter, 1, true) ~= nil
@@ -35,9 +81,9 @@ function W.Panel(parent, width, height, alpha, edgeSize, hidden)
   p:SetSize(width, height)
   local backdrop = {}
   for k, v in pairs(BACKDROP) do backdrop[k] = v end
-  backdrop.edgeSize = edgeSize or 12
   p:SetBackdrop(backdrop)
-  p:SetBackdropColor(0, 0, 0, alpha or 0.7)
+  p:SetBackdropColor(0.02, 0.03, 0.05, alpha or 0.7)
+  W.GoldFrame(p, true)
   if hidden then p:Hide() end
   return p
 end

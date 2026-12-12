@@ -34,10 +34,35 @@ function F.ButtonLabel(i, a)
   return string.format("%s %.0f%%", a.zoneName, a.chance * 100)
 end
 
+-- Short stock note for a vendor card.
+function F.Stock(a)
+  if a.status == "confirmed" then
+    if (a.count or -1) >= 0 then return string.format("  |cffffd100limited: %d left|r", a.count) end
+    return "  |cff40ff40in stock|r"
+  elseif a.status == "out" then
+    return "  |cffff9040" .. (a.limited and "sold out" or "not in stock") .. "|r"
+  end
+  return "  |cff9d9d9dunverified|r"
+end
+
+-- The longer stock sentence for the Details panel.
+function F.StockLine(a)
+  if a.status == "confirmed" then
+    if (a.count or -1) >= 0 then
+      return string.format("|cffffd100Limited stock: %d left when you looked. It sells out and comes back later.|r", a.count)
+    end
+    return "|cff40ff40You have seen this vendor sell it.|r"
+  elseif a.status == "out" then
+    return "|cffff9040Not in the vendor's window when you looked: " .. (a.limited
+      and "limited stock, sold out for now." or "sold out, or no longer sold.") .. "|r"
+  end
+  return "|cff9d9d9dStock not checked yet. Some vendors stock only a few of an item; open the vendor window to see.|r"
+end
+
 -- Two lines for a result card: the title (vendor or place) and what it yields.
 function F.Card(i, a)
   if a.kind == "vendor" then
-    return a.vendor.name, a.distance and F.Distance(a.distance) or "far away"
+    return a.vendor.name, (a.distance and F.Distance(a.distance) or "far away") .. F.Stock(a)
   end
   local title = a.label or a.zoneName or F.ZoneName(a)
   if a.btn and not a.chance then return a.btn, "" end

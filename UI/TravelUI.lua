@@ -266,16 +266,15 @@ function TU.Create(parent, hooks)
   local MAP_W, MAP_H = 440, 330
   p.mapFrame = CreateFrame("Frame", nil, p, "BackdropTemplate")
   p.mapFrame:SetPoint("TOPLEFT", 358, -186)
-  p.mapFrame:SetSize(MAP_W + 4, MAP_H + 4)
+  p.mapFrame:SetSize(MAP_W + 6, MAP_H + 6)
   p.mapFrame:SetBackdrop({
     bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-    tile = true, tileSize = 16, edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    tile = true, tileSize = 16,
   })
   p.mapFrame:SetBackdropColor(0, 0, 0, 0.8)
+  FP.Widgets.GoldFrame(p.mapFrame, true)
   p.mapArt = FP.MapArt.Create(p.mapFrame, "fit")
-  p.mapArt.clip:SetPoint("TOPLEFT", 2, -2)
+  p.mapArt.clip:SetPoint("TOPLEFT", 3, -3)
   p.mapArt.clip:SetSize(MAP_W, MAP_H)
   p.mapHint = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   p.mapHint:SetPoint("TOPLEFT", 360, -150)
@@ -348,7 +347,7 @@ function TU.Create(parent, hooks)
     local ok = m and art:SetMap(m, MAP_W, MAP_H)
     -- the map keeps its proportions, so shrink the frame and the clip to it (like the Farm tab preview)
     local mw, mh = ok and art.w or MAP_W, ok and art.h or MAP_H
-    p.mapFrame:SetSize(mw + 4, mh + 4)
+    p.mapFrame:SetSize(mw + 6, mh + 6)
     art.clip:SetSize(mw, mh)
     if ok then
       art.map:ClearAllPoints()

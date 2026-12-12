@@ -32,6 +32,8 @@ SlashCmdList["FARMPLANNER"] = function(raw)
       DEFAULT_CHAT_FRAME:AddMessage(string.format(FP.PREFIX .. "map %d (%s) at %.1f, %.1f; %d known spawn points on this map.",
         m, FP.Data.ZoneName(m) or "?", x * 100, y * 100, n))
     end
+  elseif msg == "export" then
+    FP.Export.Run()
   elseif msg == "hud" then
     FP.Session.ToggleHUD()
   elseif msg == "stop" then
@@ -44,7 +46,7 @@ SlashCmdList["FARMPLANNER"] = function(raw)
     local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
     say("/farm  open the window;  /farm <item name or link>  search an item worldwide;  /farm go <item>  guide me to the best spot")
     say("/farm journey  show or hide the journey on screen;  /farm next, /farm back  move between steps;  /farm stopjourney  cancel it;  /farm start  start a session now")
-    say("/farm route <place>  fastest way there;  /farm travel  open the Travel tab;  /farm minimap  route display settings;  /farm fav <item>, /farm recent, /farm tooltip, /farm hud, /farm stop, /farm history, /farm clear")
+    say("/farm route <place>  fastest way there;  /farm travel  open the Travel tab;  /farm minimap  route display settings;  /farm fav <item>, /farm recent, /farm tooltip, /farm hud, /farm stop, /farm history, /farm clear, /farm export (save your recorded drops to share)")
   else
     FP.Plan.Search(raw)
   end

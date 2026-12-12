@@ -77,11 +77,10 @@ local function build()
   end)
   f:SetBackdrop({
     bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-    tile = true, tileSize = 16, edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    tile = true, tileSize = 16,
   })
   f:SetBackdropColor(0.04, 0.04, 0.04, 0.88)
+  FP.Widgets.GoldFrame(f, true)
   f:Hide()
 
   f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")

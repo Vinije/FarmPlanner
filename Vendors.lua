@@ -75,6 +75,43 @@ local function playerSide()
   return nil
 end
 
+-- The shipped vendor lists come from the classic data, and nothing in them says how much a vendor stocks. Every
+-- merchant window you open is recorded (V.RecordStock). V.Status(npc, item) is:
+--   "confirmed"  the item was in the window;  count is how many were left, or -1 when the stock is unlimited
+--   "out"        the window was seen without it: sold out (limited stock comes back later) or no longer sold
+--   nil          the vendor was never checked
+-- Vendors are never hidden because of this: limited stock reappears, so they are only ranked lower and labelled.
+local function stock()
+  local d = FP.DB.Get()
+  d.vendorStock = d.vendorStock or {}
+  return d.vendorStock
+end
+
+function V.Status(npcId, itemId)
+  local s = stock()[npcId]
+  if not s then return nil end
+  local n = s.items[itemId]
+  if n ~= nil then return "confirmed", n end
+  return "out", nil, s.limited and s.limited[itemId] or false
+end
+
+-- Stores what a merchant sells. items is a list of item ids or { id, available } pairs (available is -1 for an
+-- unlimited item); an empty window (not loaded yet) is ignored. Items seen with a limited count are remembered as
+-- limited even after they sell out.
+function V.RecordStock(npcId, items)
+  if not npcId or not items or #items == 0 then return end
+  local old = stock()[npcId]
+  local set, limited = {}, old and old.limited or {}
+  for _, it in ipairs(items) do
+    local id, n
+    if type(it) == "table" then id, n = it[1], it[2] else id = it end
+    n = n or -1
+    set[id] = n
+    if n >= 0 then limited[id] = true end
+  end
+  stock()[npcId] = { at = time and time() or 0, items = set, limited = limited }
+end
+
 -- Vendors that sell the item and that your faction can use.
 function V.Sellers(itemId)
   local d = data()
@@ -122,6 +159,8 @@ function V.Distance(mapA, xa, ya, mapB, xb, yb)
   return sqrt(dx * dx + dy * dy)
 end
 
+local RANK = { confirmed = 1, [""] = 2, out = 3 }
+
 -- Sellers of an item ordered by distance from the player: { {npc=, pin=, distance=}, ... }.
 -- distance is nil for vendors on another continent; those come last, in the player's zone first.
 function V.Nearest(itemId, limit)
@@ -141,12 +180,15 @@ function V.Nearest(itemId, limit)
         end
       end
       if not best or (d and (not best.distance or d < best.distance)) then
-        best = { npc = npc, pin = pin, distance = d }
+        local status, count, wasLimited = V.Status(npc.id, itemId)
+        best = { npc = npc, pin = pin, distance = d, status = status, count = count, limited = wasLimited or (count or -1) >= 0 }
       end
     end
     rows[#rows + 1] = best
   end
   table.sort(rows, function(a, b)
+    local ra, rb = RANK[a.status or ""], RANK[b.status or ""]
+    if ra ~= rb then return ra < rb end
     if (a.distance ~= nil) ~= (b.distance ~= nil) then return a.distance ~= nil end
     if a.distance and a.distance ~= b.distance then return a.distance < b.distance end
     if a.npc.name ~= b.npc.name then return a.npc.name < b.npc.name end
@@ -157,3 +199,41 @@ function V.Nearest(itemId, limit)
   end
   return rows, pm
 end
+
+-- Reads the open merchant window and records it; says so when the vendor you were sent to does not sell the item.
+local function npcFromGuid(guid)
+  if type(guid) ~= "string" or secret(guid) then return nil end
+  local kind, _, _, _, _, id = strsplit("-", guid)
+  if kind ~= "Creature" then return nil end
+  return tonumber(id)
+end
+
+function V.ScanMerchant()
+  if not (GetMerchantNumItems and GetMerchantItemLink and GetMerchantItemInfo and UnitGUID) then return end
+  local npcId = npcFromGuid(UnitGUID("npc"))
+  if not npcId then return end
+  local items = {}
+  for i = 1, GetMerchantNumItems() or 0 do
+    local link = GetMerchantItemLink(i)
+    if type(link) == "string" and not secret(link) then
+      local id = tonumber(link:match("item:(%d+)"))
+      if id then
+        local available = select(5, GetMerchantItemInfo(i))
+        items[#items + 1] = { id, tonumber(available) or -1 }
+      end
+    end
+  end
+  V.RecordStock(npcId, items)
+  local j = FP.Journey and FP.Journey.Get()
+  local want = j and j.item and j.area and j.area.vendor
+  if want and want.id == npcId and V.Status(npcId, j.item.id) == "out" then
+    DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. want.name .. " has no " .. j.item.name
+      .. " right now: sold out (limited stock comes back later) or no longer sold. It is ranked lower; search again for the next vendor.")
+    if FP.UI and FP.UI.frame and FP.UI.Recompute then FP.UI.Recompute() end
+  end
+end
+
+local merchant = CreateFrame("Frame")
+merchant:RegisterEvent("MERCHANT_SHOW")
+merchant:RegisterEvent("MERCHANT_UPDATE")
+merchant:SetScript("OnEvent", function() V.ScanMerchant() end)

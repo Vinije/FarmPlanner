@@ -205,5 +205,26 @@ test("with automatic advance off, arriving does not move the journey on", functi
   eq(j.index, 2, "the Next button still works")
 end)
 
+test("a walking path from Shortest Path Forever is kept for drawing", function()
+  local P = FP.Paths
+  _G.ShortestPathForever = nil
+  eq(P.API(), nil)
+  eq(P.RequestTo({ mapId = 1, x = 0.5, y = 0.5 }), false)
+  local asked
+  _G.ShortestPathForever = { API = { version = 2, minor = 18, WalkPath = function(owner, from, to, cb)
+    asked = { owner = owner, from = from, to = to }
+    cb({ waypoints = { { map = 1, x = 0.1, y = 0.1 }, { map = 1, x = 0.2, y = 0.15 }, { map = 1, x = 0.5, y = 0.5 } }, yards = 100 })
+    return function() end
+  end } }
+  ok(P.API() ~= nil)
+  ok(P.RequestTo({ mapId = 1, x = 0.5, y = 0.5 }))
+  eq(asked.from, "player")
+  eq(asked.to.map, 1)
+  local path = P.Get()
+  ok(path and #path.pts == 3 and path.map == 1, "the bends are stored")
+  P.Clear()
+  eq(P.Get(), nil)
+  _G.ShortestPathForever = nil
+end)
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

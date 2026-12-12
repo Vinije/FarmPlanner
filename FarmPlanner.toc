@@ -3,7 +3,7 @@
 ## Notes: Find the best place to get any item (farm area, herbs, ore, vendor), get guided there step by step, and track your farming sessions.
 ## Author: Vinitskej
 ## Version: @project-version@
-## OptionalDeps: LootInsight, TomTom, OneForAll, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
+## OptionalDeps: LootInsight, ShortestPathForever, TomTom, OneForAll, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
 ## SavedVariables: FarmPlannerDB
 ## IconTexture: Interface\AddOns\FarmPlanner\Media\Logo.tga
 ## X-Curse-Project-ID: 1866222
@@ -23,8 +23,10 @@ Data\MobLevels.lua
 Data\VendorData.lua
 Data\GatherData.lua
 Data\DropData.lua
+Data\Evidence.lua
 Data\ItemNames.lua
 Data.lua
+Export.lua
 Vendors.lua
 Gather.lua
 Planner.lua
@@ -36,6 +38,7 @@ Journey.lua
 # world map, route display, sessions
 MapArt.lua
 Map.lua
+Paths.lua
 RouteView.lua
 Session.lua
 

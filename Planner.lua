@@ -294,7 +294,7 @@ local function vendorAreas(itemId)
     local p = r.pin
     areas[#areas + 1] = {
       kind = "vendor", mapId = p.m, x = p.x, y = p.y, rx = 0.015, ry = 0.022, tx = p.x, ty = p.y,
-      vendor = r.npc, distance = r.distance, label = r.npc.name,
+      vendor = r.npc, distance = r.distance, label = r.npc.name, status = r.status, count = r.count, limited = r.limited,
     }
   end
   return areas
@@ -381,7 +381,7 @@ function Planner.FindInZone(mapId, itemId, radius, filter)
       local p = r.pin
       areas[#areas + 1] = {
         kind = "vendor", mapId = p.m, x = p.x, y = p.y, rx = 0.015, ry = 0.022, tx = p.x, ty = p.y,
-        vendor = r.npc, distance = r.distance, label = r.npc.name,
+        vendor = r.npc, distance = r.distance, label = r.npc.name, status = r.status, count = r.count, limited = r.limited,
       }
     end
   end

@@ -109,6 +109,31 @@ function Map.DrawRoute(host, area, W, H, visible)
     host.routeStart:Hide()
   end
 end
+-- The walking path of the current journey step (Shortest Path Forever) as an open line on `host`.
+function Map.DrawPath(host, W, H, path)
+  if not host.CreateLine then return end
+  host.plines = host.plines or {}
+  local pts = path and path.pts
+  local n = pts and #pts - 1 or 0
+  for i = 1, math.max(n, #host.plines) do
+    local ln = host.plines[i]
+    if i <= n then
+      if not ln then
+        ln = host:CreateLine(nil, "OVERLAY")
+        host.plines[i] = ln
+      end
+      local _, _, _, a = FP.RouteView.Color()
+      ln:SetThickness(FP.RouteView.Width() + 1)
+      ln:SetColorTexture(0.3, 0.85, 1, a)
+      ln:SetStartPoint("TOPLEFT", host, pts[i].x * W, -pts[i].y * H)
+      ln:SetEndPoint("TOPLEFT", host, pts[i + 1].x * W, -pts[i + 1].y * H)
+      ln:Show()
+    elseif ln then
+      ln:Hide()
+    end
+  end
+end
+
 local function layout()
   if not acquireOverlay() then return end
   local W, H = overlay.child:GetWidth(), overlay.child:GetHeight()
@@ -116,6 +141,8 @@ local function layout()
   local drawable = shown ~= nil and W > 0 and H > 0
   local sel = state.areas[state.selected]
   Map.DrawRoute(overlay, sel, W, H, drawable and sel ~= nil and sel.mapId == shown and FP.RouteView.Settings().world)
+  local path = FP.Paths and FP.Paths.Get()
+  Map.DrawPath(overlay, W, H, drawable and path and path.map == shown and FP.RouteView.Settings().pathWorld and path or nil)
   for i = 1, math.max(#overlay.regions, #state.areas) do
     local a = state.areas[i]
     if drawable and a and a.mapId == shown then
@@ -139,7 +166,7 @@ end
 local driver = CreateFrame("Frame")
 local elapsed = 0
 driver:SetScript("OnUpdate", function(_, dt)
-  if #state.areas == 0 and not (overlay and overlay:IsShown() and #overlay.regions > 0) then return end
+  if #state.areas == 0 and not (overlay and overlay:IsShown() and #overlay.regions > 0) and not (FP.Paths and FP.Paths.Get()) then return end
   elapsed = elapsed + dt
   if elapsed < POLL_INTERVAL then return end
   elapsed = 0
