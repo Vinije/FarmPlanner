@@ -15,8 +15,10 @@ function TU.Create(parent, hooks)
   p:SetPoint("TOPLEFT", 8, -(FP.Layout.HEADER_H + 2))
   p:SetPoint("BOTTOMRIGHT", -8, 8)
   p:SetFrameLevel(parent:GetFrameLevel() + 50)
-  p:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background" })
-  p:SetBackdropColor(FP.Layout.PAGE_BG[1], FP.Layout.PAGE_BG[2], FP.Layout.PAGE_BG[3], 1)
+  -- a fully opaque page: the tooltip texture is partly see-through, and the farm tab must not show behind this one
+  local solid = p:CreateTexture(nil, "BACKGROUND")
+  solid:SetAllPoints()
+  solid:SetColorTexture(FP.Layout.PAGE_BG[1], FP.Layout.PAGE_BG[2], FP.Layout.PAGE_BG[3], 1)
   p:EnableMouse(true)
   p:Hide()
 
@@ -430,11 +432,9 @@ function TU.Create(parent, hooks)
     if p.refreshStop then p.refreshStop() end
   end
 
-  p.stopBtn = FP.Widgets.NewButton(p)
-  p.stopBtn:SetSize(120, 24)
-  p.stopBtn:SetPoint("BOTTOMRIGHT", -30, 14)
-  p.stopBtn:SetText("Stop journey")
-  p.stopBtn:SetScript("OnClick", function() FP.UI.StopJourney() end)
+  -- the close icon sits centred under the route description (the text column is 300 wide, from x = 812)
+  p.stopBtn = FP.Widgets.IconButton(p, "Close", 36, 812 + 150 - 18, -516, function() FP.UI.StopJourney() end,
+    "Stop the journey")
   function p.refreshStop()
     local j = J.Get()
     p.stopBtn:SetShown(j ~= nil and not j.done)

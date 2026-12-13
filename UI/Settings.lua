@@ -126,8 +126,10 @@ function S.Create(parent)
   p:SetPoint("TOPLEFT", 8, -(FP.Layout.HEADER_H + 2))
   p:SetPoint("BOTTOMRIGHT", -8, 8)
   p:SetFrameLevel(parent:GetFrameLevel() + 50)
-  p:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background" })
-  p:SetBackdropColor(FP.Layout.PAGE_BG[1], FP.Layout.PAGE_BG[2], FP.Layout.PAGE_BG[3], 1)
+  -- a fully opaque page: the tooltip texture is partly see-through, and the farm tab must not show behind this one
+  local solid = p:CreateTexture(nil, "BACKGROUND")
+  solid:SetAllPoints()
+  solid:SetColorTexture(FP.Layout.PAGE_BG[1], FP.Layout.PAGE_BG[2], FP.Layout.PAGE_BG[3], 1)
   p:EnableMouse(true)
   p:Hide()
 

@@ -134,11 +134,11 @@ local function build()
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", function(self) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  f:SetBackdrop({
-    bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-    tile = true, tileSize = 16,
-  })
-  f:SetBackdropColor(L.PAGE_BG[1], L.PAGE_BG[2], L.PAGE_BG[3], 1)
+  -- one solid colour for the whole window: the Travel and Settings pages use exactly the same, so they match this page
+  -- and nothing of the farm tab shows through them
+  local solid = f:CreateTexture(nil, "BACKGROUND")
+  solid:SetAllPoints()
+  solid:SetColorTexture(L.PAGE_BG[1], L.PAGE_BG[2], L.PAGE_BG[3], 1)
   W.GoldFrame(f)
   f:Hide()
   table.insert(UISpecialFrames, "FarmPlannerFrame")
