@@ -202,6 +202,8 @@ end
 
 -- Stops the journey and the map markers; if the Travel tab is open it goes back to the Farm tab.
 function UI.StopJourney()
+  local j = FP.Journey.Get()
+  if UI.frame and UI.frame.travel and j then UI.frame.travel.stoppedKey = j.destKey end   -- not started again for the same place
   FP.Journey.Stop()
   FP.Map.Clear()
   local f = UI.frame

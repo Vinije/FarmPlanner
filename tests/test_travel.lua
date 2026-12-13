@@ -63,5 +63,42 @@ test("alternatives are offered and never faster than the best", function()
   end
 end)
 
+test("ride times are refined from Shortest Path Forever's real walking distance", function()
+  local step = { kind = "ride", text = "Ride there", secs = 60, from = { m = 1, x = 0.1, y = 0.1 }, to = { m = 1, x = 0.2, y = 0.2 } }
+  local result = { best = { total = 100, steps = { step } }, alternatives = {} }
+  _G.ShortestPathForever = nil
+  T.Refine(result, function() error("no API, no refine") end)
+  eq(step.secs, 60)
+  _G.ShortestPathForever = { API = { version = 2, minor = 18, EstimateWalks = function(owner, from, targets, cb)
+    cb({ 770 })
+    return function() end
+  end } }
+  local done = false
+  T.Refine(result, function() done = true end)
+  ok(done, "the callback ran")
+  ok(step.refined and math.abs(step.secs - 770 / FP.Travel.CurrentSpeed()) < 0.01, "time from the real distance")
+  ok(math.abs(result.best.total - (100 + step.secs - 60)) < 0.01, "total follows")
+  contains(T.Lines(result)[2], "by path")
+  _G.ShortestPathForever = nil
+end)
+test("Shortest Path Forever's own plan replaces the estimate when it is installed", function()
+  local result = { best = { total = 400, steps = {} }, alternatives = {} }
+  _G.ShortestPathForever = nil
+  T.External(result, { m = 1, x = 0.5, y = 0.5 }, function() error("no API") end)
+  eq(result.external, nil)
+  _G.ShortestPathForever = { API = { version = 2, minor = 18, PlanRoute = function(owner, from, to, cb)
+    cb({ seconds = 240, legs = { { mode = "teleport", text = "Cast Teleport: Ironforge", seconds = 12 },
+      { mode = "fly", text = "Fly to Southshore", seconds = 200 } } })
+    return function() end
+  end } }
+  local done = false
+  T.External(result, { m = 1, x = 0.5, y = 0.5 }, function() done = true end)
+  ok(done and result.external)
+  local lines = T.Lines(result)
+  contains(lines[1], "Shortest Path Forever")
+  contains(lines[2], "Teleport: Ironforge")
+  contains(lines[#lines], "own estimate")
+  _G.ShortestPathForever = nil
+end)
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

@@ -6,16 +6,13 @@ local ADDON, FP = ...
 local T = {}
 FP.Travel = T
 
-T.SPEEDS = {
-  { name = "Walking", v = 7 },
-  { name = "Slow mount", v = 11 },
-  { name = "Fast mount", v = 14 },
-  { name = "Flying mount", v = 28 },
-}
-
--- "Walking (7 yd/s)" in the unit the player chose.
-function T.SpeedText(s)
-  return string.format("%s (%s)", s.name, FP.Units.Speed(s.v))
+-- Your speed on the ground, detected every time it is asked for: on foot (7 yd/s) or the speed of the mount you are on.
+-- A fast ride is 14 yd/s; when the game cannot say how fast the mount is, a slow mount (11 yd/s) is assumed.
+function T.CurrentSpeed()
+  if not (IsMounted and IsMounted()) then return 7 end
+  local _, run = GetUnitSpeed("player")
+  if type(run) == "number" and run > 7.5 then return run end
+  return 11
 end
 
 local TAXI_SPEED, TAXI_OVERHEAD = 32, 25   -- yards per second on a flight path, plus take-off and landing
@@ -25,7 +22,7 @@ local FALLBACK_YARDS = 1800                 -- rough size of a zone map, only us
 local ISLANDS = { ["teldrassil"] = "teldrassil", ["darnassus"] = "teldrassil" }
 
 local function db()
-  return FP.DB.Section("travel", { speed = 2, hearth = true, links = true })
+  return FP.DB.Section("travel", { hearth = true, links = true })
 end
 T.Settings = db
 
@@ -291,7 +288,7 @@ end
 
 local function describe(step)
   local k = step.kind
-  if k == "ride" then return "Ride to " .. step.to.name end
+  if k == "ride" then return "Go to " .. step.to.name end
   if k == "fly" then return string.format("Fly from %s to %s", step.from.name, step.to.name) end
   if k == "hearth" then return string.format("Use your hearthstone (bound at %s)", step.label or step.to.name) end
   if k == "walk" then return string.format("Walk from %s to %s", step.from.name, step.to.name) end
@@ -312,7 +309,7 @@ function T.Plan(dest)
   if not pm then return nil, "your position is unknown here (instance or loading screen)" end
   local g = getGraph()
   local s = db()
-  local speed = (T.SPEEDS[s.speed] or T.SPEEDS[2]).v
+  local speed = T.CurrentSpeed()
   local start = { name = "your position", kind = "start", m = pm, x = px, y = py }
   worldOf(start)
   local goal = { name = dest.name or "destination", kind = "dest", m = dest.m, x = dest.x, y = dest.y }
@@ -352,7 +349,7 @@ function T.Plan(dest)
   if used.fly then alt("Without flight paths", { fly = false, links = s.links, hearth = s.hearth, teleports = true }) end
   local ride = run({ fly = false, links = false, hearth = false, teleports = false })
   if ride and (#best.steps > 1 or (best.steps[1] and best.steps[1].kind ~= "ride")) then
-    alts[#alts + 1] = { label = "Riding only", route = ride }
+    alts[#alts + 1] = { label = "On the ground only", route = ride }
   end
   return { best = best, alternatives = alts, hearth = hearth ~= nil }
 end
@@ -390,13 +387,74 @@ function T.Search(text, limit)
   return out
 end
 
+-- With Shortest Path Forever installed, the time of every ride between two points of one map is worked out from the
+-- real walking distance (stairs, cliffs and detours included) instead of the straight line. The estimates arrive over
+-- the next frames; onDone() runs when all are in (only if something changed).
+function T.Refine(result, onDone)
+  if not (FP.Nav.Precise() and FP.Nav.Settings().rideTimes) then return end
+  local speed = T.CurrentSpeed()
+  local todo, left, changed = {}, 0, false
+  for i, st in ipairs(result.best.steps) do
+    if st.kind == "ride" and st.from and st.to and st.from.m and st.from.m == st.to.m then todo[#todo + 1] = { i = i, st = st } end
+  end
+  if #todo == 0 then return end
+  left = #todo
+  local function finished()
+    left = left - 1
+    if left == 0 and changed and onDone then onDone() end
+  end
+  for n, job in ipairs(todo) do
+    local st = job.st
+    local from = { map = st.from.m, x = st.from.x, y = st.from.y }
+    local to = { map = st.to.m, x = st.to.x, y = st.to.y }
+    local ok, cancel = pcall(FP.Nav.EstimateWalks, "FarmPlannerRide" .. n, from, { to }, function(costs)
+      local yards = costs and costs[1]
+      if type(yards) == "number" and yards > 0 and not st.refined then
+        local secs = yards / speed
+        result.best.total = result.best.total + (secs - st.secs)
+        st.secs, st.refined = secs, true
+        changed = true
+      end
+      finished()
+    end)
+    if not ok or not cancel then finished() end
+  end
+end
+
+-- With Shortest Path Forever installed, its own plan (real terrain, every flight point, portal and teleport you have)
+-- is asked for and shown as the answer; this addon's estimate stays as a comparison. onDone() runs when it arrives.
+function T.External(result, dest, onDone)
+  if not (FP.Nav.Precise() and FP.Nav.Settings().plan) then return end
+  local to = { map = dest.m, x = dest.x, y = dest.y }
+  local function got(route)
+    if not (route and type(route.legs) == "table" and #route.legs > 0 and tonumber(route.seconds)) then return end
+    result.external = route
+    if onDone then onDone() end
+  end
+  local ok, cancel, reason = pcall(FP.Nav.PlanRoute, "FarmPlannerTravel", "player", to, got)
+  if ok and not cancel and reason == "floor" then
+    local pm, px, py = FP.Vendors.PlayerPosition()
+    if pm then pcall(FP.Nav.PlanRoute, "FarmPlannerTravel", { map = pm, x = px, y = py }, to, got) end
+  end
+end
+
 function T.Lines(result)
   local lines = {}
   local best = result.best
+  local ext = result.external
+  if ext then
+    lines[#lines + 1] = string.format("|cff40ff40Fastest: about %s|r  |cff9d9d9d(Shortest Path Forever)|r", T.FormatTime(ext.seconds))
+    for i, leg in ipairs(ext.legs) do
+      lines[#lines + 1] = string.format("%d. %s  |cff9d9d9d(~%s)|r", i, leg.text or leg.mode or "?", T.FormatTime(tonumber(leg.seconds) or 0))
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = string.format("|cff9d9d9dThis addon's own estimate: about %s|r", T.FormatTime(best.total))
+    return lines
+  end
   lines[#lines + 1] = string.format("|cff40ff40Fastest: about %s|r", T.FormatTime(best.total))
   if #best.steps == 0 then lines[#lines + 1] = "You are already there." end
   for i, st in ipairs(best.steps) do
-    lines[#lines + 1] = string.format("%d. %s  |cff9d9d9d(~%s)|r", i, st.text, T.FormatTime(st.secs))
+    lines[#lines + 1] = string.format("%d. %s  |cff9d9d9d(~%s%s)|r", i, st.text, T.FormatTime(st.secs), st.refined and ", by path" or "")
   end
   if #result.alternatives > 0 then
     lines[#lines + 1] = ""

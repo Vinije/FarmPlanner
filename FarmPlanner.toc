@@ -11,12 +11,12 @@
 embeds.xml
 
 # core services
-Meta.lua
-Jobs.lua
-Spinner.lua
-DB.lua
-Compat.lua
-Units.lua
+Core\Meta.lua
+Core\Jobs.lua
+Core\Spinner.lua
+Core\DB.lua
+Core\Compat.lua
+Core\Units.lua
 
 # data and game logic
 Data\MobLevels.lua
@@ -25,22 +25,23 @@ Data\GatherData.lua
 Data\DropData.lua
 Data\Evidence.lua
 Data\ItemNames.lua
-Data.lua
-Export.lua
-Vendors.lua
-Gather.lua
-Planner.lua
-Plan.lua
-TravelData.lua
-Travel.lua
-Journey.lua
+World\Data.lua
+World\Export.lua
+World\Vendors.lua
+World\Gather.lua
+Farm\Planner.lua
+Farm\Plan.lua
+Travel\TravelData.lua
+Travel\Nav.lua
+Travel\Travel.lua
+Travel\Journey.lua
 
 # world map, route display, sessions
-MapArt.lua
-Map.lua
-Paths.lua
-RouteView.lua
-Session.lua
+Map\MapArt.lua
+Map\Map.lua
+Travel\Paths.lua
+Map\RouteView.lua
+Farm\Session.lua
 
 # user interface (UI\ pieces first, the window UI.lua last)
 UI\State.lua
@@ -57,6 +58,6 @@ UI\TravelUI.lua
 UI\JourneyHud.lua
 UI\Settings.lua
 UI\History.lua
-UI.lua
+UI\Window.lua
 
-Core.lua
+Core\Main.lua

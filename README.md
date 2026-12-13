@@ -32,6 +32,7 @@ Farm & Travel Advisor is a World of Warcraft Forever addon for people who farm a
 - WoW Forever client (Interface 16001).
 - [LootInsight](https://www.curseforge.com/wow) 3.x, which provides the Forever spawn and drop data and records your kills. Without it only vendor and gathering search work.
 - Optional: [TomTom](https://www.curseforge.com/wow/addons/tomtom) for the navigation arrow.
+- Optional: [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever) (GPL-3.0, by cjber) to draw the real walking path of the current journey step on the minimap and the world map (Settings > Route > Walking path of the journey). Nothing of its data is copied; the addon only asks it for the path.
 
 ## Installation
 
@@ -109,7 +110,9 @@ When your journey to a drop or gathering area ends, the session starts and the H
 | `/farm stop` | Stop the current session |
 | `/farm history` | Open the session history window (`/farm history chat` prints the last 5 in chat) |
 | `/farm clear` | Remove map marks and the waypoint |
+| `/farm export` | Save the kills and drops LootInsight recorded (and the vendor stock you have seen) so they can be merged into the shipped data; then `/reload` (see below) |
 | `/farm where` | Print your map id, coordinates and known spawn count (for checking data) |
+| `/farm path` | Print why the walking path is or is not drawn (Shortest Path Forever found, settings, journey step, last answer) |
 | `/farm debug` | Print what data the addon found (useful for bug reports) |
 
 ## How the numbers work
@@ -128,23 +131,13 @@ Everything hangs off one shared table, `FP` (the second value every file receive
 
 | Folder / file | Role |
 | --- | --- |
-| `Jobs.lua`, `Spinner.lua` | Time-sliced background jobs, and the busy spinner that shows while one runs |
-| `DB.lua` | The only code that touches the saved variable: defaults, versioning and migrations |
-| `Compat.lua` | The game APIs that differ between clients (timers, spells, items, faction) behind one interface |
-| `Data.lua`, `Vendors.lua`, `Gather.lua`, `Data/` | World data: spawns, drops, vendors, nodes (generated files in `Data/`) |
-| `Planner.lua`, `Plan.lua` | Finding and ranking farm areas; favourites, price comparison, tooltips, slash commands |
-| `Journey.lua` | The step-by-step journey: steps, waypoints, arrival detection, starting the session, its settings |
-| `Travel.lua`, `TravelData.lua` | The travel graph and shortest-route search |
-| `Map.lua`, `MapArt.lua`, `RouteView.lua` | World map overlay, zone map drawing, route display on the minimap |
-| `Session.lua` | Farming sessions, the HUD and their history data |
-| `UI/State.lua` | The farm window's state (one table), shared by all UI modules |
-| `UI/Layout.lua` | Every position and size of the main window |
-| `UI/Widgets.lua`, `UI/Format.lua`, `UI/Details.lua` | Reusable widgets, text formatting, and the details text (pure functions) |
-| `UI/Preview.lua`, `UI/Search.lua`, `UI/Filters.lua`, `UI/Results.lua` | The farm tab, one piece each |
-| `UI/TravelUI.lua`, `UI/Settings.lua`, `UI/History.lua` | The Travel tab, the Settings page, the session history window |
-| `UI/JourneyHud.lua` | The journey panel on screen (movable; step or list view; distance and direction) |
-| `UI.lua` | The window frame, tabs and the public `UI.*` functions |
-| `Core.lua` | Slash commands, the minimap button, start-up |
+| `Core/` | Start-up and shared services: `Meta.lua` (name), `Jobs.lua`, `Spinner.lua` (time-sliced background jobs and the busy spinner), `DB.lua` (the only code that touches the saved variable: defaults, versioning, migrations), `Compat.lua` (game APIs that differ between clients), `Units.lua` (yards or meters), `Main.lua` (slash commands, minimap button, loader) |
+| `Data/` | Generated data (vendors, gathering, drops, mob levels, item names, shipped evidence); never edited by hand |
+| `World/` | World data access: `Data.lua` (spawns, drop rates), `Vendors.lua` (vendors and their stock), `Gather.lua` (herbs, ore, skinning), `Export.lua` (`/farm export`) |
+| `Farm/` | Farming: `Planner.lua` (finding and ranking areas), `Plan.lua` (favourites, price comparison, tooltips), `Session.lua` (sessions, the HUD, their history data) |
+| `Travel/` | Getting there: `Nav.lua` (the navigation provider: Shortest Path Forever or built-in), `Travel.lua`, `TravelData.lua` (travel graph and shortest-route search), `Journey.lua` (steps, waypoints, arrival), `Paths.lua` (real walking paths and loops from Shortest Path Forever) |
+| `Map/` | Maps: `Map.lua` (world map overlay), `MapArt.lua` (zone map drawing), `RouteView.lua` (minimap route display) |
+| `UI/` | The windows: `State.lua`, `Layout.lua` (every position and size), `Widgets.lua`, `Format.lua`, `Details.lua`, the farm tab (`Preview.lua`, `Search.lua`, `Filters.lua`, `Results.lua`), `TravelUI.lua`, `Settings.lua`, `History.lua`, `JourneyHud.lua`, `Sections.lua`, and `Window.lua` (the window frame, tabs and the public `UI.*` functions, loaded last) |
 
 To add a setting, add one line to its category in `UI/Settings.lua`. To add saved data, add the table to `DB.lua` (and a migration if the shape of old data changes). To add a farm-tab widget, put its position in `UI/Layout.lua` and build it in the matching `UI/*.lua`.
 
@@ -168,6 +161,17 @@ python tools/build_data.py [path/to/ForeverItemFinder/Data/Items.lua]
 
 Review the diff, commit and release. The build of the source data is recorded in each generated file's header.
 
+To add real kills and drops on top of that baseline, record them in game and merge them:
+
+```
+/farm export, then /reload                  (in the game)
+python tools/import_evidence.py [file] [name]
+```
+
+This stores the evidence in `tools/evidence/<name>.txt` and rebuilds `Data/Evidence.lua` from every file there (kills and drops of all contributors add up; importing the same name again replaces that file). The shipped evidence is added to the player's own recorded kills when rates are calculated.
+
+The icons in `Media/` are exported from the full-size masters in `tools/art/` with `python tools/build_icons.py`.
+
 ## Troubleshooting
 
 - **The zone list is empty:** LootInsight is missing or disabled. Run `/farm debug`.
@@ -181,6 +185,7 @@ Farm & Travel Advisor is released under the **GNU GPL v3** (see `LICENSE`).
 
 - Vendor, gathering, drop-chance, level and item-name data are derived from [Forever Item Finder](https://www.curseforge.com/wow) (GPL-3.0).
 - Spawn and drop lists come from [LootInsight](https://www.curseforge.com/wow), which in turn uses public Wowhead Forever captures.
+- Optional walking paths: [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) (GPL-3.0-or-later), used through its public API only.
 - Minimap button: LibStub, CallbackHandler, LibDataBroker and LibDBIcon.
 
 Issues and pull requests are welcome.

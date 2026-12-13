@@ -23,7 +23,8 @@ R.AREA_MODES = { "By type", "Single colour" }
 local DEFAULTS = {
   minimap = false, dots = true, world = false, preview = false, color = 2, width = 2, alpha = 3, shape = 1,
   areaFill = 3, areaEdge = true, areaLabels = true, areaMode = 1,
-  pathMinimap = false, pathWorld = false,   -- the walking path of the journey step (needs Shortest Path Forever)
+  walkLoops = true,    -- order and draw an area's loop over real terrain (needs Shortest Path Forever)
+  pathMinimap = true, pathWorld = true,   -- the walking path of the journey step (needs Shortest Path Forever)
   backdrop = false,    -- a dimmed map of the zone behind the whole window
 }
 
@@ -94,7 +95,7 @@ local function prepare(area)
   local sx, sy = unit(cx - ax, cy - ay)
   if not (ex and sx) then area.routeWorld = false return nil end
   local pts = {}
-  for i, p in ipairs(area.route) do
+  for i, p in ipairs(area.walk or area.route) do
     local c, wx, wy = V.WorldPos(area.mapId, p.x, p.y)
     if not c or c ~= c0 then area.routeWorld = false return nil end
     pts[i] = { wx = wx, wy = wy }
@@ -223,7 +224,7 @@ local function update()
     if ln and not shown then ln:Hide() end
   end
 
-  local dotCount = s.dots and n or 0
+  local dotCount = s.dots and (area.walk and 1 or n) or 0
   for i = 1, math.max(dotCount, #ov.dots) do
     local d = ov.dots[i]
     local shown = false
@@ -285,18 +286,10 @@ local function updatePath()
   local ov = ensureOverlay()
   if not ov then return end
   ov.plines = ov.plines or {}
-  local b = basis(path.map)
   local pm, px, py = FP.Vendors.PlayerPosition()
-  if not (b and pm) then hidePath() return end
+  if not pm then hidePath() return end
   local pc, pwx, pwy = FP.Vendors.WorldPos(pm, px, py)
-  if not pc or pc ~= b.cont then hidePath() return end
-  if not path.world then
-    path.world = {}
-    for i, p in ipairs(path.pts) do
-      local _, wx, wy = FP.Vendors.WorldPos(path.map, p.x, p.y)
-      path.world[i] = { wx = wx, wy = wy }
-    end
-  end
+  if not pc then hidePath() return end
   local zoom = Minimap:GetZoom() or 0
   local yards = ((IsIndoors and IsIndoors()) and INDOOR or OUTDOOR)[zoom + 1] or OUTDOOR[1]
   local radiusPx = Minimap:GetWidth() / 2
@@ -306,35 +299,46 @@ local function updatePath()
   local square = s.shape == 2
   local _, _, _, a = R.Color()
   local thick = R.Width() + 1
-  local pos = {}
-  for i, p in ipairs(path.world) do
-    if not p.wx then hidePath() return end
-    local dx, dy = p.wx - pwx, p.wy - pwy
-    local east = dx * b.ex + dy * b.ey
-    local north = -(dx * b.sx + dy * b.sy)
-    pos[i] = { (east * cos + north * sin) * k, (-east * sin + north * cos) * k }
-  end
-  local n = #pos - 1
-  for i = 1, math.max(n, #ov.plines) do
-    local ln = ov.plines[i]
-    local shown = false
-    if i <= n then
-      local x0, y0, x1, y1 = clip(pos[i][1], pos[i][2], pos[i + 1][1], pos[i + 1][2], radiusPx - 2, square)
-      if x0 then
-        if not ln then
-          ln = ov:CreateLine(nil, "OVERLAY")
-          ov.plines[i] = ln
+
+  local used = 0
+  for _, line in ipairs(path.lines) do
+    local b = basis(line.map)
+    if b and b.cont == pc then
+      if not line.world then
+        line.world = {}
+        for i, p in ipairs(line.pts) do
+          local _, wx, wy = FP.Vendors.WorldPos(line.map, p.x, p.y)
+          line.world[i] = { wx = wx, wy = wy }
         end
-        ln:SetThickness(thick)
-        ln:SetColorTexture(0.3, 0.85, 1, a)
-        ln:SetStartPoint("CENTER", Minimap, x0, y0)
-        ln:SetEndPoint("CENTER", Minimap, x1, y1)
-        ln:Show()
-        shown = true
+      end
+      local pos = {}
+      for i, p in ipairs(line.world) do
+        if p.wx then
+          local dx, dy = p.wx - pwx, p.wy - pwy
+          local east = dx * b.ex + dy * b.ey
+          local north = -(dx * b.sx + dy * b.sy)
+          pos[i] = { (east * cos + north * sin) * k, (-east * sin + north * cos) * k }
+        end
+      end
+      for i = 1, #pos - 1 do
+        local x0, y0, x1, y1 = clip(pos[i][1], pos[i][2], pos[i + 1][1], pos[i + 1][2], radiusPx - 2, square)
+        if x0 then
+          used = used + 1
+          local ln = ov.plines[used]
+          if not ln then
+            ln = ov:CreateLine(nil, "OVERLAY")
+            ov.plines[used] = ln
+          end
+          ln:SetThickness(thick)
+          ln:SetColorTexture(0.3, 0.85, 1, a)
+          ln:SetStartPoint("CENTER", Minimap, x0, y0)
+          ln:SetEndPoint("CENTER", Minimap, x1, y1)
+          ln:Show()
+        end
       end
     end
-    if ln and not shown then ln:Hide() end
   end
+  for i = used + 1, #ov.plines do ov.plines[i]:Hide() end
 end
 
 local driver = CreateFrame and CreateFrame("Frame")

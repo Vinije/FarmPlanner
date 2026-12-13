@@ -82,7 +82,7 @@ function Map.DrawRoute(host, area, W, H, visible)
     host.routeStart:SetSize(10, 10)
     host.routeStart:SetVertexColor(0.2, 1, 0.2, 1)
   end
-  local route = visible and area and area.route
+  local route = visible and area and (area.walk or area.route)
   local n = route and #route > 1 and #route or 0
   for i = 1, math.max(n, #host.lines) do
     local ln = host.lines[i]
@@ -109,29 +109,30 @@ function Map.DrawRoute(host, area, W, H, visible)
     host.routeStart:Hide()
   end
 end
--- The walking path of the current journey step (Shortest Path Forever) as an open line on `host`.
-function Map.DrawPath(host, W, H, path)
+-- The walking path of the current journey (Shortest Path Forever): every line that lies on map `shown`.
+function Map.DrawPath(host, W, H, path, shown)
   if not host.CreateLine then return end
   host.plines = host.plines or {}
-  local pts = path and path.pts
-  local n = pts and #pts - 1 or 0
-  for i = 1, math.max(n, #host.plines) do
-    local ln = host.plines[i]
-    if i <= n then
-      if not ln then
-        ln = host:CreateLine(nil, "OVERLAY")
-        host.plines[i] = ln
+  local used = 0
+  for _, line in ipairs(path and shown and path.lines or {}) do
+    if line.map == shown then
+      for i = 1, #line.pts - 1 do
+        used = used + 1
+        local ln = host.plines[used]
+        if not ln then
+          ln = host:CreateLine(nil, "OVERLAY")
+          host.plines[used] = ln
+        end
+        local _, _, _, a = FP.RouteView.Color()
+        ln:SetThickness(FP.RouteView.Width() + 1)
+        ln:SetColorTexture(0.3, 0.85, 1, a)
+        ln:SetStartPoint("TOPLEFT", host, line.pts[i].x * W, -line.pts[i].y * H)
+        ln:SetEndPoint("TOPLEFT", host, line.pts[i + 1].x * W, -line.pts[i + 1].y * H)
+        ln:Show()
       end
-      local _, _, _, a = FP.RouteView.Color()
-      ln:SetThickness(FP.RouteView.Width() + 1)
-      ln:SetColorTexture(0.3, 0.85, 1, a)
-      ln:SetStartPoint("TOPLEFT", host, pts[i].x * W, -pts[i].y * H)
-      ln:SetEndPoint("TOPLEFT", host, pts[i + 1].x * W, -pts[i + 1].y * H)
-      ln:Show()
-    elseif ln then
-      ln:Hide()
     end
   end
+  for i = used + 1, #host.plines do host.plines[i]:Hide() end
 end
 
 local function layout()
@@ -142,7 +143,7 @@ local function layout()
   local sel = state.areas[state.selected]
   Map.DrawRoute(overlay, sel, W, H, drawable and sel ~= nil and sel.mapId == shown and FP.RouteView.Settings().world)
   local path = FP.Paths and FP.Paths.Get()
-  Map.DrawPath(overlay, W, H, drawable and path and path.map == shown and FP.RouteView.Settings().pathWorld and path or nil)
+  Map.DrawPath(overlay, W, H, drawable and FP.RouteView.Settings().pathWorld and path or nil, shown)
   for i = 1, math.max(#overlay.regions, #state.areas) do
     local a = state.areas[i]
     if drawable and a and a.mapId == shown then
@@ -174,9 +175,20 @@ driver:SetScript("OnUpdate", function(_, dt)
 end)
 
 -- Marks the areas on the world map (visible whenever that zone's map is displayed).
+local function refineSelected()
+  local a = state.areas[state.selected]
+  if a and FP.Paths and FP.Paths.RefineLoop then
+    FP.Paths.RefineLoop(a, function()
+      layout()
+      if FP.UI and FP.UI.RefreshPreview then FP.UI.RefreshPreview() end
+    end)
+  end
+end
+
 function Map.SetAreas(mapId, areas, selected)
   state.mapId, state.areas, state.selected = mapId, areas or {}, selected or 1
   layout()
+  refineSelected()
 end
 
 -- The selected area (its route is what the minimap shows), or nil.
@@ -191,6 +203,7 @@ end
 function Map.Select(index)
   state.selected = index
   layout()
+  refineSelected()
 end
 
 function Map.OpenZone(mapId)

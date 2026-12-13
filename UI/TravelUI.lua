@@ -54,20 +54,34 @@ function TU.Create(parent, hooks)
       p.text:SetText("|cffffd100Nothing is selected on the Farm tab.|r\n\nChoose where you want to go:\n"
         .. "  - search a town, flight point, dungeon or zone by name on the left, or\n"
         .. "  - click the map to drop a pin (search a zone first to show its map).")
-      p.start:SetEnabled(false)
+      if p.refreshStop then p.refreshStop() end
       return
     end
     local res, why = T.Plan(dest)
     p.result = res
     if not res then
       p.text:SetText(string.format("|cffffd100%s|r\n\n|cffff8080No route: %s.|r", dest.name, why))
-      p.start:SetEnabled(false)
+      if p.refreshStop then p.refreshStop() end
       return
     end
     local lines = { string.format("|cffffd100%s|r", dest.name), "" }
     for _, l in ipairs(T.Lines(res)) do lines[#lines + 1] = l end
     p.text:SetText(table.concat(lines, "\n"))
-    p.start:SetEnabled(#res.best.steps > 0)
+    p.ensureJourney(dest, res)
+    -- Shortest Path Forever's own plan replaces this addon's estimate when it arrives
+    T.External(res, dest, function()
+      if p.result ~= res then return end
+      local again = { string.format("|cffffd100%s|r", dest.name), "" }
+      for _, l in ipairs(T.Lines(res)) do again[#again + 1] = l end
+      p.text:SetText(table.concat(again, "\n"))
+    end)
+    -- terrain-aware ride times (Shortest Path Forever), shown when they arrive
+    T.Refine(res, function()
+      if p.result ~= res then return end
+      local again = { string.format("|cffffd100%s|r", dest.name), "" }
+      for _, l in ipairs(T.Lines(res)) do again[#again + 1] = l end
+      p.text:SetText(table.concat(again, "\n"))
+    end)
   end
 
   local function showMatches()
@@ -163,19 +177,19 @@ function TU.Create(parent, hooks)
     end
   end)
 
-  p.speedButton = FP.Widgets.NewButton(p)
-  p.speedButton:SetSize(250, 22)
-  p.speedButton:SetPoint("TOPLEFT", 360, -62)
-  local function speedText()
-    p.speedButton:SetText("Riding speed: " .. T.SpeedText(T.SPEEDS[T.Settings().speed] or T.SPEEDS[2]))
-  end
-  p.speedButton:SetScript("OnClick", function()
-    local s = T.Settings()
-    s.speed = s.speed % #T.SPEEDS + 1
-    speedText()
-    renderResult(p.dest)
+  -- the times follow whether you are mounted: when that changes, the route is planned again
+  local wasMounted = IsMounted and IsMounted() or false
+  local mountAcc = 0
+  p:SetScript("OnUpdate", function(_, dt)
+    mountAcc = mountAcc + dt
+    if mountAcc < 1 then return end
+    mountAcc = 0
+    local now = IsMounted and IsMounted() or false
+    if now ~= wasMounted then
+      wasMounted = now
+      if p:IsShown() and p.dest then renderResult(p.dest) end
+    end
   end)
-  speedText()
 
   setting(356, -90, "Use my hearthstone", "hearth", "Offers the hearthstone when you have one and it is not on a long cooldown.")
   setting(356, -114, "Use boats, zeppelins and the tram", "links", "Also considers the boats, zeppelins and the Deeprun Tram. Their times are averages including the wait.")
@@ -401,26 +415,31 @@ function TU.Create(parent, hooks)
   p.note:SetJustifyH("LEFT")
   p.note:SetText("Times are estimates. Flight points are approximate until you open a flight master's map: then yours are learned exactly. Teleport spells need their reagents; the planner does not check them.")
 
-  p.start = FP.Widgets.NewButton(p)
-  p.start:SetSize(120, 24)
-  p.start:SetPoint("BOTTOMRIGHT", -140, 14)
-  p.start:SetText("Start journey")
-  p.start:SetScript("OnClick", function()
-    if not (p.result and p.dest) then return end
-    FP.Journey.StartTravel(p.dest, p.result)
-  end)
-  p.start:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("Guides you through the steps one at a time on screen, with a waypoint for each (see Settings > Journey).", 1, 1, 1, 1, true)
-    GameTooltip:Show()
-  end)
-  p.start:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  -- The journey is always on while a destination is selected (a pin, a place or the farm area): it starts by itself
+  -- and is stopped with the close button of the journey panel or with the button below the route.
+  local J = FP.Journey
+  function p.ensureJourney(dest, res)
+    if #res.best.steps == 0 then if p.refreshStop then p.refreshStop() end return end
+    local key = J.DestKey(dest.m, dest.x, dest.y)
+    local j = J.Get()
+    if p.stoppedKey ~= key and not (j and not j.done and j.destKey == key) then
+      local area = p.destSource == "farm" and FP.UI.CurrentArea() or nil
+      local item = FP.UI.state and FP.UI.state.item
+      if area and item then J.StartFor(area, item) else J.StartTravel(dest, res) end
+    end
+    if p.refreshStop then p.refreshStop() end
+  end
 
-  local clear = FP.Widgets.NewButton(p)
-  clear:SetSize(100, 24)
-  clear:SetPoint("BOTTOMRIGHT", -30, 14)
-  clear:SetText("Stop journey")
-  clear:SetScript("OnClick", function() FP.UI.StopJourney() end)
+  p.stopBtn = FP.Widgets.NewButton(p)
+  p.stopBtn:SetSize(120, 24)
+  p.stopBtn:SetPoint("BOTTOMRIGHT", -30, 14)
+  p.stopBtn:SetText("Stop journey")
+  p.stopBtn:SetScript("OnClick", function() FP.UI.StopJourney() end)
+  function p.refreshStop()
+    local j = J.Get()
+    p.stopBtn:SetShown(j ~= nil and not j.done)
+  end
+  J.OnChange(function() if p.refreshStop then p.refreshStop() end end)
 
   -- exposed for tests
   p.searchBox, p.matchButtons = box, buttons

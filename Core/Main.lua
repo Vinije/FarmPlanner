@@ -32,6 +32,10 @@ SlashCmdList["FARMPLANNER"] = function(raw)
       DEFAULT_CHAT_FRAME:AddMessage(string.format(FP.PREFIX .. "map %d (%s) at %.1f, %.1f; %d known spawn points on this map.",
         m, FP.Data.ZoneName(m) or "?", x * 100, y * 100, n))
     end
+  elseif msg == "path" then
+    local ok, lines = pcall(function() return FP.Paths.Status() end)
+    if not ok then lines = { "path report failed: " .. tostring(lines) } end
+    for _, line in ipairs(lines) do DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. line) end
   elseif msg == "export" then
     FP.Export.Run()
   elseif msg == "hud" then

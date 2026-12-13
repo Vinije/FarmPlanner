@@ -150,6 +150,21 @@ end
 
 V.WorldPos = worldPos
 
+-- The same point on another map of the same continent (a city map instead of the zone around it), as x, y in 0..1,
+-- or nil when it is not on that map.
+function V.ToMap(map, x, y, targetMap)
+  if map == targetMap then return x, y end
+  if not (C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return nil end
+  local continent, wx, wy = worldPos(map, x, y)
+  if not continent then return nil end
+  -- returns the map id, then the position
+  local ok, _, pos = pcall(C_Map.GetMapPosFromWorldPos, continent, CreateVector2D(wx, wy), targetMap)
+  if not ok or type(pos) ~= "table" or not pos.GetXY then return nil end
+  local tx, ty = pos:GetXY()
+  if not tx or secret(tx) or tx < 0 or tx > 1 or ty < 0 or ty > 1 then return nil end
+  return tx, ty
+end
+
 -- Yards between two map points, or nil when they are on different continents (or unknown).
 function V.Distance(mapA, xa, ya, mapB, xb, yb)
   local ca, ax, ay = worldPos(mapA, xa, ya)

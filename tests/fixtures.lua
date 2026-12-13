@@ -11,7 +11,7 @@ local function addZone(name)
   end
 end
 for _, z in ipairs({ "Stormwind City", "Hillsbrad Foothills", "Arathi Highlands", "Westfall" }) do addZone(z) end
-local f = assert(io.open(ROOT .. "/TravelData.lua"))
+local f = assert(io.open(ROOT .. "/Travel/TravelData.lua"))
 local travel = f:read("*a")
 f:close()
 for zone in travel:gmatch("\n%a+|%a|([^|]+)|") do addZone(zone) end

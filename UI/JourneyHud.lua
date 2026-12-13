@@ -8,15 +8,52 @@ FP.JourneyHud = H
 
 local W, J = FP.Widgets, FP.Journey
 
-local WIDTH = 400
+local WIDTH = 340
 local MAX_ROWS = 10
-local ROW_H = 18
+local ROW_H = 22
+local TOP = 52            -- where the rows start: below the header and the goal line
 local DIRECTIONS = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
 local ASPECT = 1.5   -- zone maps are about 3:2, so x is stretched for bearings
 
 local f   -- the frame, built when first needed
 
 local function s() return J.Settings() end
+
+local GOLD = "|cffffd100"
+local ICON = "Interface\\Icons\\"
+local STEP_ICONS = {
+  ride = ICON .. "Ability_Mount_RidingHorse", walk = ICON .. "Ability_Rogue_Sprint",
+  fly = "Interface\\Minimap\\Tracking\\FlightMaster", boat = ICON .. "INV_Misc_Map_01", zeppelin = ICON .. "INV_Misc_Map_01",
+  tram = ICON .. "INV_Misc_Gear_01", hearth = ICON .. "INV_Misc_Rune_01", teleport = ICON .. "Spell_Arcane_TeleportIronForge",
+  arrive = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\Destination.tga",
+}
+
+-- The icon of a step: a flight path is the flight master, a ride is the horse (the walk icon when the riding speed chosen
+-- in the Travel tab is walking); the final step shows how its last stretch is travelled.
+function H.StepIcon(step)
+  local kind = step.move or step.kind
+  if kind == "ride" or kind == "walk" then
+    local v = FP.Travel and FP.Travel.CurrentSpeed and FP.Travel.CurrentSpeed() or 11
+    if kind == "walk" or v <= 7.5 then return STEP_ICONS.walk end
+    return STEP_ICONS.ride
+  end
+  return STEP_ICONS[kind] or STEP_ICONS.walk
+end
+
+-- Puts the place names of a step's text in gold ("Walk from |cffffd100A|r to |cffffd100B|r").
+function H.Colorize(text)
+  local function gold(x) return GOLD .. x .. "|r" end
+  local out = text
+  local pre, place1, mid, place2 = out:match("^(.- from )(.-)( to )(.+)$")
+  if pre then return pre .. gold(place1) .. mid .. gold(place2) end
+  pre, place1 = out:match("^(.- to )(.+)$")
+  if pre then return pre .. gold(place1) end
+  pre, place1 = out:match("^(.- at )(.+)$")
+  if pre then return pre .. gold(place1) end
+  pre, place1 = out:match("^(.- from )(.+)$")
+  if pre then return pre .. gold(place1) end
+  return out
+end
 
 -- ---------------------------------------------------------------------------
 -- Pure helpers (also used by the tests)
@@ -35,6 +72,8 @@ function H.Direction(step)
   local dx, dy = (at.x - px) * ASPECT, at.y - py
   local bearing = (math.deg(math.atan2(dx, -dy))) % 360      -- 0 = north, clockwise
   local dir = DIRECTIONS[math.floor((bearing + 22.5) / 45) % 8 + 1]
+  local byPath = FP.Paths and FP.Paths.YardsTo(step)
+  if byPath then return distanceText(byPath) .. " by path, " .. dir end
   local yards = FP.Vendors.Distance(map, px, py, at.mapId, at.x, at.y)
   if yards then return distanceText(yards) .. " " .. dir end
   return dir
@@ -75,81 +114,83 @@ local function build()
       H.Apply()
     end
   end)
-  f:SetBackdrop({
-    bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-    tile = true, tileSize = 16,
-  })
-  f:SetBackdropColor(0.04, 0.04, 0.04, 0.88)
+  f:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", tile = true, tileSize = 16 })
+  f:SetBackdropColor(0.03, 0.04, 0.06, 0.82)
   FP.Widgets.GoldFrame(f, true)
   f:Hide()
 
-  f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  f.title:SetPoint("TOPLEFT", 10, -8)
-  f.title:SetWidth(WIDTH - 90)
-  f.title:SetJustifyH("LEFT")
-  f.counter = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  f.counter:SetPoint("TOPRIGHT", -32, -8)
+  -- header: "Journey  8:14 ? 320 yd" and the step count; below it the goal with a pin
+  f.header = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  f.header:SetPoint("TOPLEFT", 12, -10)
+  f.header:SetJustifyH("LEFT")
+  f.counter = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.counter:SetPoint("TOPRIGHT", -34, -12)
   f.counter:SetJustifyH("RIGHT")
+  f.pin = f:CreateTexture(nil, "ARTWORK")
+  f.pin:SetSize(14, 14)
+  f.pin:SetTexture(STEP_ICONS.arrive)
+  f.pin:SetPoint("TOPLEFT", 12, -31)
+  f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  f.title:SetPoint("LEFT", f.pin, "RIGHT", 5, 0)
+  f.title:SetWidth(WIDTH - 50)
+  f.title:SetJustifyH("LEFT")
+  f.title:SetWordWrap(false)
 
-  f.close = W.CloseButton(f, -4, -4, 20, function() FP.UI.StopJourney() end, "Stop the journey")
+  f.close = W.CloseButton(f, -6, -6, 20, function() FP.UI.StopJourney() end, "Stop the journey")
 
   -- one-step view
-  f.step = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  f.step:SetPoint("TOPLEFT", 10, -26)
-  f.step:SetWidth(WIDTH - 20)
+  f.step = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  f.step:SetPoint("TOPLEFT", 12, -TOP)
+  f.step:SetWidth(WIDTH - 24)
   f.step:SetJustifyH("LEFT")
   f.step:SetJustifyV("TOP")
-  f.step:SetHeight(36)
+  f.step:SetHeight(34)
   f.info = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.info:SetPoint("TOPLEFT", 10, -66)
-  f.info:SetWidth(WIDTH - 20)
+  f.info:SetPoint("TOPLEFT", 12, -TOP - 38)
+  f.info:SetWidth(WIDTH - 24)
   f.info:SetJustifyH("LEFT")
   f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  f.hint:SetPoint("TOPLEFT", 10, -84)
-  f.hint:SetWidth(WIDTH - 20)
+  f.hint:SetPoint("TOPLEFT", 12, -TOP - 56)
+  f.hint:SetWidth(WIDTH - 24)
   f.hint:SetJustifyH("LEFT")
   f.next = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  f.next:SetPoint("TOPLEFT", 10, -98)
-  f.next:SetWidth(WIDTH - 20)
+  f.next:SetPoint("TOPLEFT", 12, -TOP - 70)
+  f.next:SetWidth(WIDTH - 24)
   f.next:SetJustifyH("LEFT")
 
-  -- list view
+  -- list view: an icon, the step with its places in gold, and the time of the step
   f.rows = {}
   for i = 1, MAX_ROWS do
     local row = CreateFrame("Button", nil, f)
-    row:SetSize(WIDTH - 20, ROW_H)
-    row:SetPoint("TOPLEFT", 10, -26 - (i - 1) * ROW_H)
-    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    row:SetSize(WIDTH - 16, ROW_H)
+    row:SetPoint("TOPLEFT", 8, -TOP - (i - 1) * ROW_H)
+    row:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+    local hl = row:GetHighlightTexture()
+    if hl then hl:SetAlpha(0.06) end
     row.bg = row:CreateTexture(nil, "BACKGROUND")
     row.bg:SetAllPoints()
-    row.bg:SetColorTexture(0.2, 0.6, 1, 0.30)
+    row.bg:SetColorTexture(1, 0.82, 0, 0.12)
+    row.index = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    row.index:SetPoint("LEFT", 4, 0)
+    row.index:SetWidth(16)
+    row.index:SetJustifyH("RIGHT")
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(16, 16)
+    row.icon:SetPoint("LEFT", 24, 0)
+    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.time = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    row.time:SetPoint("RIGHT", -6, 0)
+    row.time:SetJustifyH("RIGHT")
     row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.text:SetPoint("LEFT", 4, 0)
-    row.text:SetWidth(WIDTH - 30)
+    row.text:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+    row.text:SetPoint("RIGHT", row.time, "LEFT", -6, 0)
     row.text:SetJustifyH("LEFT")
+    row.text:SetWordWrap(false)
     row:SetScript("OnClick", function() J.GoTo(i) end)
     row:Hide()
     f.rows[i] = row
   end
 
-  -- buttons
-  local y = 8
-  f.back = W.Button(f, "Back", 8, y, 52, 22, function() J.Prev() end, "Previous step.", "BOTTOMLEFT")
-  f.nextBtn = W.Button(f, "Next", 64, y, 92, 22, function() J.Next() end,
-    "Done with this step: go to the next one. Steps also advance by themselves when you arrive (if that is switched on).", "BOTTOMLEFT")
-  f.mark = W.Button(f, "Mark", 160, y, 52, 22, function()
-    local j = J.Get()
-    if j then J.GoTo(j.index) end
-  end, "Put the waypoint for this step on the map again.", "BOTTOMLEFT")
-  f.session = W.Button(f, "Start session", 216, y, 96, 22, function()
-    local j = J.Get()
-    if j and j.done then FP.Session.ShowHUD(true) else J.StartSessionNow() end
-  end, "Skip the rest of the travel and start the farming session now.", "BOTTOMLEFT")
-  f.view = W.Button(f, "List", 316, y, 76, 22, function()
-    J.SetMode(J.Mode() == "list" and "step" or "list")
-  end, "Switch between one step at a time and the list of all steps.", "BOTTOMLEFT")
-
-  -- distance and direction change as the player moves
   local acc = 0
   f:SetScript("OnUpdate", function(_, dt)
     acc = acc + dt
@@ -162,9 +203,30 @@ end
 -- ---------------------------------------------------------------------------
 -- Showing the journey
 -- ---------------------------------------------------------------------------
+local function remainingSecs(j)
+  local t = 0
+  for i = j.index, #j.steps do t = t + (j.steps[i].secs or 0) end
+  return t
+end
+
+-- "Journey  8:14 ? 320 yd": the time of the steps still to do and the way to the current waypoint.
+local function headerText(j)
+  local step = j.steps[j.index]
+  local parts = {}
+  local secs = remainingSecs(j)
+  if secs >= 1 then
+    parts[#parts + 1] = string.format("%d:%02d", math.floor(secs / 60), math.floor(secs % 60))
+  end
+  local where = step and H.Direction(step) or ""
+  local dist = where:match("^([%d%.]+ [%a]+)")
+  if dist then parts[#parts + 1] = dist end
+  return "Journey" .. (#parts > 0 and ("  |cffffffff" .. table.concat(parts, " ? ") .. "|r") or "")
+end
+
 function H.RefreshInfo()
   local j = J.Get()
   if not (f and f:IsShown() and j) then return end
+  f.header:SetText(j.done and "Journey  |cff40ff40arrived|r" or headerText(j))
   local step = j.steps[j.index]
   if j.done or not step then return end
   local where = H.Direction(step)
@@ -183,10 +245,15 @@ local function scheduleHide(j)
   end)
 end
 
+local function secsText(step)
+  if not (step.secs and step.secs >= 1) then return "" end
+  return string.format("%d:%02d", math.floor(step.secs / 60), math.floor(step.secs % 60))
+end
+
 -- Redraws the panel for the current journey and settings (hidden when there is no journey or it is switched off).
 function H.Refresh()
   local j, st = J.Get(), s()
-  if not (j and st.enabled) then
+  if not (j and st.enabled and not j.handed) then
     if f then f:Hide() end
     return
   end
@@ -196,9 +263,9 @@ function H.Refresh()
 
   local mode = J.Mode()
   local current = j.steps[j.index]
-  local last = j.index >= #j.steps
-  f.title:SetText(j.title)
-  f.counter:SetText(j.done and "arrived" or string.format("%d / %d", j.index, #j.steps))
+  f.title:SetText(GOLD .. j.title .. "|r")
+  f.counter:SetText(j.done and "" or string.format("%d / %d", j.index, #j.steps))
+  f.header:SetText(j.done and "Journey  |cff40ff40arrived|r" or headerText(j))
 
   if mode == "list" then
     f.step:Hide(); f.info:Hide(); f.hint:Hide(); f.next:Hide()
@@ -209,14 +276,18 @@ function H.Refresh()
         local done = j.done or i < j.index
         local isCurrent = not j.done and i == j.index
         row.bg:SetShown(isCurrent)
-        local color = done and "|cff9d9d9d" or isCurrent and "|cffffffff" or "|cffd0d0d0"
-        row.text:SetText(string.format("%s%s%d. %s|r", color, isCurrent and "> " or "", i, step.text))
+        row.index:SetText((done and "|cff808080" or isCurrent and "|cffffd100" or "|cffb0b0b0") .. i .. ".|r")
+        row.icon:SetTexture(H.StepIcon(step))
+        row.icon:SetDesaturated(done)
+        row.icon:SetAlpha(done and 0.6 or 1)
+        row.text:SetText(done and ("|cff808080" .. step.text .. "|r") or (isCurrent and "|cffffffff" or "|cffd8d8d8") .. H.Colorize(step.text))
+        row.time:SetText(secsText(step))
         row:Show()
       else
         row:Hide()
       end
     end
-    f:SetHeight(26 + shown * ROW_H + 40)
+    f:SetHeight(TOP + shown * ROW_H + 10)
   else
     for _, row in ipairs(f.rows) do row:Hide() end
     f.step:Show(); f.info:Show()
@@ -227,18 +298,9 @@ function H.Refresh()
     f.next:SetShown(st.preview and nxt ~= nil and not j.done)
     f.next:SetText(nxt and ("Next: " .. nxt.text) or "")
     f.info:SetText("")
-    f:SetHeight(140)
+    f:SetHeight(TOP + 84)
     H.RefreshInfo()
   end
-
-  f.back:SetEnabled(not j.done and j.index > 1)
-  f.nextBtn:SetEnabled(not j.done)
-  f.nextBtn:SetText(last and "I have arrived" or "Next step")
-  f.mark:SetEnabled(not j.done and current ~= nil and current.at ~= nil)
-  local canSession = j.area and j.item and j.area.kind ~= "vendor"
-  f.session:SetShown(canSession and true or false)
-  f.session:SetText(j.done and "Session HUD" or "Start session")
-  f.view:SetText(mode == "list" and "One step" or "List")
 
   if j.done then scheduleHide(j) end
 end

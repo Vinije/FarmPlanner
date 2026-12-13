@@ -153,6 +153,7 @@ function S.Create(parent)
   c:heading("Minimap")
   routeCheck(c, "Show the route on the minimap", "minimap",
     "Draws the walking loop of the selected area on your minimap. Select an area and press Navigate or Show on map first.")
+  routeCheck(c, "Walk the loops over real terrain", "walkLoops", "Orders the stops of a farm area by real walking cost and draws the loop along the walkable path, not straight lines. Needs the Shortest Path Forever addon.")
   routeCheck(c, "Mark the stops with dots", "dots", "A dot on every stop that is inside the minimap; the first stop is green.")
   c:cycle("Minimap shape", "shape", R.SHAPES, function(i) return R.SHAPES[i] end,
     "Round or square, so the route is cut off at the edge of your minimap. Pick the one your minimap uses.")
@@ -223,6 +224,18 @@ function S.Create(parent)
   c:cycle("Show the session window", "hudMode", FP.Session.HUD_MODES, function(i) return FP.Session.HUD_MODES[i] end,
     "When a session starts: shown when you navigate or start one (close it any time). Always: also shown at login. Never: only /farm hud opens it.",
     function() return FP.DB.Get() end)
+  c:heading("Navigation")
+  c:cycle("Navigation provider", "mode", FP.Nav.MODES, function(i) return FP.Nav.MODES[i] end,
+    "Who plans walks and routes. Automatic: Shortest Path Forever (real terrain paths, its own tracker and arrow) when it is installed, otherwise this addon's built-in straight-line planner. Pick one to force it.",
+    function() return FP.Nav.Settings() end)
+  c:note(FP.Nav.Installed() and "Shortest Path Forever found." or "Shortest Path Forever is not installed.")
+  local function nav() return FP.Nav.Settings() end
+  c:check("Let it guide me when I press Navigate", function() return nav().guidance end, function(v) nav().guidance = v end,
+    "On: its tracker, arrow and map routes guide you, and this addon's journey panel stays off. Off: this addon's own journey panel guides you.")
+  c:check("Show its route in the Travel tab", function() return nav().plan end, function(v) nav().plan = v end,
+    "On: the Travel tab shows its plan (real terrain, every flight point and teleport you have) instead of this addon's estimate.")
+  c:check("Use real distances for ride times", function() return nav().rideTimes end, function(v) nav().rideTimes = v end,
+    "On: rides inside one zone are timed from the real walking distance, not the straight line.")
   c:heading("Tooltips")
   c:check("Show a \"farm here\" line on item tooltips", function() return not FP.DB.Get().noTooltip end,
     function(v) FP.DB.Get().noTooltip = (not v) or nil end,
