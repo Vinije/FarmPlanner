@@ -18,12 +18,9 @@ JOBS = {
     "Close": ("Icons/Close", 64),
     "Settings": ("Icons/Settings", 64),
     "History": ("Icons/History", 64),
-    "Farm": ("Icons/Farm", 64),
-    "Travel": ("Icons/Travel", 64),
     "Destination": ("Icons/Destination", 64),
     "Navigate": ("Icons/Navigate", 96),
     "MapPin": ("Icons/MapPin", 96),
-    "MapPinSmall": ("Icons/MapPinSmall", 64),
     "MinimapLogo": ("MinimapLogo", 64),
     "Logo": ("Logo", 128),
 }

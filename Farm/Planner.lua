@@ -7,12 +7,12 @@ local Data = FP.Data
 
 -- World map zones are roughly 3:2, so distances are measured with x stretched by this factor.
 local ASPECT = 1.5
-local MAX_AREAS = 3
+local MAX_AREAS = 5
 local MIN_ALT_SCORE = 0.3
 local TRUSTED_KILLS = 5
 local MAX_VENDORS = 3
-local MAX_DROP_ZONES = 3
-local MAX_GATHER_ZONES = 3
+local MAX_DROP_ZONES = 5
+local MAX_GATHER_ZONES = 5
 
 -- Efficiency model (estimates): how often a spawn comes back and how many kills or nodes one player
 -- can realistically clear per hour, including running between spawns. Elites take much longer.

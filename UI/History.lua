@@ -55,7 +55,7 @@ local function build()
   frame = f
   f:SetSize(760, 470)
   f:SetPoint("CENTER", 40, 0)
-  f:SetFrameStrata("FULLSCREEN_DIALOG")
+  FP.Widgets.BelowWorldMap(f)
   f:SetFrameLevel(400)
   f:SetToplevel(true)
   f:SetMovable(true)
@@ -204,6 +204,7 @@ end
 
 function H.Toggle()
   if not frame then build() end
+  FP.Widgets.BelowWorldMap(frame)
   if frame:IsShown() then
     frame:Hide()
   else

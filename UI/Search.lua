@@ -102,7 +102,8 @@ end
 
 function UI.SelectItem(item)
   state.item = item
-  if item and (not state.zone or not itemInZone(state.zone, item.id)) then
+  -- picking an item never changes the zone: an item that is not found in the chosen zone simply has no results there
+  if item and not state.zone then
     state.zone = ANYWHERE
     UI.SetZoneText(ANYWHERE)
     db().lastZone = ANYWHERE.id

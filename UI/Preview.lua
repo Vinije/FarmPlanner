@@ -107,6 +107,7 @@ function UI.RefreshArt()
   Map.DrawRoute(art.map, sel, art.w or 0, art.h or 0,
     ok and sel ~= nil and sel.mapId == mapId and sel.kind ~= "vendor" and FP.RouteView.Settings().preview)
   updatePlayerDot()
+  if UI.KeepFarmHidden then UI.KeepFarmHidden() end
 end
 
 -- Sends the current results to the real world map and redraws the preview.

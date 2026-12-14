@@ -29,17 +29,16 @@ World\Data.lua
 World\Export.lua
 World\Vendors.lua
 World\Gather.lua
+Travel\TravelData.lua
+Travel\Travel.lua
 Farm\Planner.lua
 Farm\Plan.lua
-Travel\TravelData.lua
-Travel\Nav.lua
-Travel\Travel.lua
-Travel\Journey.lua
 
 # world map, route display, sessions
 Map\MapArt.lua
 Map\Map.lua
-Travel\Paths.lua
+Map\Nav.lua
+Map\WalkLoops.lua
 Map\RouteView.lua
 Farm\Session.lua
 
@@ -54,8 +53,6 @@ UI\Preview.lua
 UI\Search.lua
 UI\Filters.lua
 UI\Results.lua
-UI\TravelUI.lua
-UI\JourneyHud.lua
 UI\Settings.lua
 UI\History.lua
 UI\Window.lua

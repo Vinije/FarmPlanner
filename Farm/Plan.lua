@@ -175,7 +175,7 @@ loader:SetScript("OnEvent", function(self)
 end)
 
 -- ---------------------------------------------------------------------------
--- Slash commands handled here: /farm <item>, /farm go, /farm route, /farm next, /farm fav, ...
+-- Slash commands handled here: /farm <item>, /farm go, /farm fav, ...
 -- ---------------------------------------------------------------------------
 local function withItem(text, fn)
   local item, others = Plan.FindItem(text)
@@ -194,20 +194,8 @@ function Plan.Slash(msg)
   cmd = cmd and cmd:lower()
   if cmd == "go" and rest ~= "" then
     Plan.Go(rest)
-  elseif cmd == "route" and rest ~= "" then
-    FP.Travel.Slash(rest)
   elseif cmd == "minimap" or cmd == "routeview" then
     FP.RouteView.Toggle()
-  elseif cmd == "travel" then
-    FP.UI.ShowTravel()
-  elseif cmd == "next" then
-    FP.Journey.Next()
-  elseif cmd == "back" then
-    FP.Journey.Prev()
-  elseif cmd == "endtrip" or cmd == "stopjourney" then
-    FP.Journey.Stop()
-  elseif cmd == "journey" then
-    FP.JourneyHud.Toggle()
   elseif cmd == "start" then
     FP.UI.StartSessionHere()
   elseif cmd == "tooltip" then
@@ -234,7 +222,7 @@ function Plan.Slash(msg)
   return true
 end
 
--- /farm go <item>: no window; find the most efficient place for the item and start a journey there.
+-- /farm go <item>: no window; find the most efficient place for the item and navigate there.
 function Plan.Go(text)
   withItem(text, function(item)
     chat("looking for the best place for " .. item.name .. "...")
@@ -251,7 +239,7 @@ function Plan.Go(text)
         chat(string.format("%s: ~%.0f/h, %.0f%% per kill. The session starts when you arrive.", best.zoneName or "best area",
           best.perHour or 0, (best.chance or 0) * 100))
       end
-      FP.Journey.StartFor(best, item)
+      FP.Nav.Start(best, item)
     end, "Looking for the best place...")
   end)
 end

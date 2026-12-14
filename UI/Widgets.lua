@@ -61,6 +61,31 @@ function W.GoldFrame(frame, thin)
   end
 end
 
+-- Keeps a window under the world map: the map's own layer (it differs between clients) decides, ours is the one below.
+local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" }
+local hooked
+local below = {}   -- the windows kept under the map
+
+function W.BelowWorldMap(frame)
+  local map = _G.WorldMapFrame
+  local strata = "MEDIUM"
+  if map and map.GetFrameStrata then
+    local ms = map:GetFrameStrata()
+    for i, name in ipairs(STRATA) do
+      if name == ms then strata = STRATA[math.max(1, i - 1)] end
+    end
+  end
+  frame:SetFrameStrata(strata)
+  below[frame] = true
+  -- the map may be created later; follow it when it opens
+  if map and not hooked and map.HookScript then
+    hooked = true
+    map:HookScript("OnShow", function()
+      for f in pairs(below) do W.BelowWorldMap(f) end
+    end)
+  end
+end
+
 function W.Matches(text, filter)
   return filter == "" or text:lower():find(filter, 1, true) ~= nil
 end
@@ -245,58 +270,6 @@ end
 function W.CloseButton(parent, x, y, size, onClick, tooltip)
   return W.IconButton(parent, "Close", size or 24, x or -6, y or -6,
     onClick or function() parent:Hide() end, tooltip or "Close", "TOPRIGHT")
-end
-
--- A page tab for the header. The active tab grows `rise` pixels upwards (its bottom edge stays on the line under the
--- header, so it never crosses a separator), takes the page colour and a gold top edge; inactive tabs are darker.
--- tab:SetActive(true/false).
-function W.Tab(parent, text, x, y, width, height, onClick, pageColor, accent, rise, icon)
-  local b = CreateFrame("Button", nil, parent)
-  b:SetSize(width, height)
-  b:SetPoint("TOPLEFT", x, y)
-  b.bg = b:CreateTexture(nil, "BACKGROUND")
-  b.bg:SetAllPoints()
-  b.accent = b:CreateTexture(nil, "BORDER")
-  b.accent:SetPoint("TOPLEFT")
-  b.accent:SetPoint("TOPRIGHT")
-  b.accent:SetHeight(2)
-  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
-  local hl = b:GetHighlightTexture()
-  if hl then hl:SetAlpha(0.07) end
-  b.label = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  b.label:SetText(text)
-  if icon then
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetSize(height - 2, height - 2)
-    b.icon:SetTexture(W.ICON_PATH .. icon .. ".tga")
-    b.icon:SetPoint("LEFT", 8, -1)
-    b.label:SetPoint("LEFT", b.icon, "RIGHT", 5, 0)
-  else
-    b.label:SetPoint("CENTER", 0, -1)
-  end
-  b:SetScript("OnClick", onClick)
-  function b:SetActive(active)
-    self.active = active
-    if active then
-      self.bg:SetColorTexture(pageColor[1], pageColor[2], pageColor[3], 1)
-      self.accent:SetColorTexture(accent[1], accent[2], accent[3], 1)
-      self.label:SetTextColor(1, 0.82, 0)
-      if self.icon then self.icon:SetDesaturated(false) self.icon:SetAlpha(1) end
-      self:SetHeight(height + (rise or 0))
-      self:ClearAllPoints()
-      self:SetPoint("TOPLEFT", x, y + (rise or 0))
-    else
-      self.bg:SetColorTexture(0.03, 0.031, 0.04, 1)
-      self.accent:SetColorTexture(0.25, 0.21, 0.12, 1)
-      self.label:SetTextColor(0.62, 0.58, 0.5)
-      if self.icon then self.icon:SetDesaturated(true) self.icon:SetAlpha(0.7) end
-      self:SetHeight(height)
-      self:ClearAllPoints()
-      self:SetPoint("TOPLEFT", x, y)
-    end
-  end
-  b:SetActive(false)
-  return b
 end
 
 -- A drop-down list of choices: a button showing the current choice that opens a small list. options is

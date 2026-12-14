@@ -24,7 +24,6 @@ local DEFAULTS = {
   minimap = false, dots = true, world = false, preview = false, color = 2, width = 2, alpha = 3, shape = 1,
   areaFill = 3, areaEdge = true, areaLabels = true, areaMode = 1,
   walkLoops = true,    -- order and draw an area's loop over real terrain (needs Shortest Path Forever)
-  pathMinimap = true, pathWorld = true,   -- the walking path of the journey step (needs Shortest Path Forever)
   backdrop = false,    -- a dimmed map of the zone behind the whole window
 }
 
@@ -251,96 +250,6 @@ local function update()
   end
 end
 
--- The walking path of the current journey step (from Shortest Path Forever), as an open line on the minimap.
-local basisCache = {}
-local function basis(mapId)
-  local b = basisCache[mapId]
-  if b ~= nil then return b or nil end
-  local V = FP.Vendors
-  local c0, ax, ay = V.WorldPos(mapId, 0, 0)
-  local c1, bx, by = V.WorldPos(mapId, 1, 0)
-  local c2, cx, cy = V.WorldPos(mapId, 0, 1)
-  if not (c0 and c0 == c1 and c0 == c2) then basisCache[mapId] = false return nil end
-  local function unit(dx, dy)
-    local l = math.sqrt(dx * dx + dy * dy)
-    if l == 0 then return nil end
-    return dx / l, dy / l
-  end
-  local ex, ey = unit(bx - ax, by - ay)
-  local sx, sy = unit(cx - ax, cy - ay)
-  if not (ex and sx) then basisCache[mapId] = false return nil end
-  b = { cont = c0, ex = ex, ey = ey, sx = sx, sy = sy }
-  basisCache[mapId] = b
-  return b
-end
-
-local function hidePath()
-  if not overlay or not overlay.plines then return end
-  for _, l in ipairs(overlay.plines) do l:Hide() end
-end
-
-local function updatePath()
-  local s = R.Settings()
-  local path = s.pathMinimap and FP.Paths and FP.Paths.Get()
-  if not path then hidePath() return end
-  local ov = ensureOverlay()
-  if not ov then return end
-  ov.plines = ov.plines or {}
-  local pm, px, py = FP.Vendors.PlayerPosition()
-  if not pm then hidePath() return end
-  local pc, pwx, pwy = FP.Vendors.WorldPos(pm, px, py)
-  if not pc then hidePath() return end
-  local zoom = Minimap:GetZoom() or 0
-  local yards = ((IsIndoors and IsIndoors()) and INDOOR or OUTDOOR)[zoom + 1] or OUTDOOR[1]
-  local radiusPx = Minimap:GetWidth() / 2
-  local k = radiusPx / (yards / 2)
-  local f = cvarRotate() and GetPlayerFacing and GetPlayerFacing() or 0
-  local sin, cos = math.sin(f), math.cos(f)
-  local square = s.shape == 2
-  local _, _, _, a = R.Color()
-  local thick = R.Width() + 1
-
-  local used = 0
-  for _, line in ipairs(path.lines) do
-    local b = basis(line.map)
-    if b and b.cont == pc then
-      if not line.world then
-        line.world = {}
-        for i, p in ipairs(line.pts) do
-          local _, wx, wy = FP.Vendors.WorldPos(line.map, p.x, p.y)
-          line.world[i] = { wx = wx, wy = wy }
-        end
-      end
-      local pos = {}
-      for i, p in ipairs(line.world) do
-        if p.wx then
-          local dx, dy = p.wx - pwx, p.wy - pwy
-          local east = dx * b.ex + dy * b.ey
-          local north = -(dx * b.sx + dy * b.sy)
-          pos[i] = { (east * cos + north * sin) * k, (-east * sin + north * cos) * k }
-        end
-      end
-      for i = 1, #pos - 1 do
-        local x0, y0, x1, y1 = clip(pos[i][1], pos[i][2], pos[i + 1][1], pos[i + 1][2], radiusPx - 2, square)
-        if x0 then
-          used = used + 1
-          local ln = ov.plines[used]
-          if not ln then
-            ln = ov:CreateLine(nil, "OVERLAY")
-            ov.plines[used] = ln
-          end
-          ln:SetThickness(thick)
-          ln:SetColorTexture(0.3, 0.85, 1, a)
-          ln:SetStartPoint("CENTER", Minimap, x0, y0)
-          ln:SetEndPoint("CENTER", Minimap, x1, y1)
-          ln:Show()
-        end
-      end
-    end
-  end
-  for i = used + 1, #ov.plines do ov.plines[i]:Hide() end
-end
-
 local driver = CreateFrame and CreateFrame("Frame")
 if driver then
   local acc = 0
@@ -348,7 +257,6 @@ if driver then
     acc = acc + dt
     if acc < TICK then return end
     acc = 0
-    pcall(updatePath)
     local ok, err = pcall(update)
     if not ok and not R.failed then
       R.failed = true
@@ -358,6 +266,30 @@ if driver then
 end
 
 -- Redraws everything that shows the route after a setting changed.
+-- /farm map: why the loop of the selected area is or is not drawn on the minimap and the world map.
+function R.Status()
+  local s = R.Settings()
+  local out = {}
+  local area = FP.Map and FP.Map.Selected and FP.Map.Selected()
+  out[#out + 1] = "minimap route: " .. tostring(s.minimap) .. ", world map route: " .. tostring(s.world)
+  if not area then
+    out[#out + 1] = "no area is selected (pick one in the Farm tab and press Show on map)"
+    return out
+  end
+  out[#out + 1] = string.format("selected area: kind %s, map %s, route stops %d, walked points %d", tostring(area.kind),
+    tostring(area.mapId), #(area.route or {}), #(area.walk or {}))
+  local pm, px, py = FP.Vendors.PlayerPosition()
+  out[#out + 1] = "your map: " .. tostring(pm) .. (pm == area.mapId and " (same as the area)" or " (the area is on another map)")
+  area.routeWorld = nil
+  local w = prepare(area)
+  out[#out + 1] = "world positions of the route: " .. (w and "ok" or "NOT available (the minimap line needs them)")
+  local wm = _G.WorldMapFrame
+  local shown = wm and wm.GetMapID and wm:GetMapID()
+  for _, line in ipairs(FP.Map.Status()) do out[#out + 1] = line end
+  out[#out + 1] = "world map shows map: " .. tostring(shown) .. (shown == area.mapId and "" or " (open the area's zone to see its route)")
+  return out
+end
+
 function R.Apply()
   update()
   if FP.Map and FP.Map.Refresh then FP.Map.Refresh() end

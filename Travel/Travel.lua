@@ -1,6 +1,7 @@
 local ADDON, FP = ...
 
--- Travel planner: the fastest way to a place by combining riding, flight points, boats, zeppelins, the tram
+-- The built-in travel planner, used when no pathfinding addon is the navigation addon (Map/Nav.lua): suggested steps
+-- from straight lines between known points (it knows nothing about walkable paths). It combines riding, flight points, boats, zeppelins, the tram
 -- and your hearthstone. Nodes and links come from TravelData.lua plus the flight points you opened in game;
 -- the shortest path is found with Dijkstra's algorithm over estimated seconds.
 local T = {}
@@ -387,74 +388,13 @@ function T.Search(text, limit)
   return out
 end
 
--- With Shortest Path Forever installed, the time of every ride between two points of one map is worked out from the
--- real walking distance (stairs, cliffs and detours included) instead of the straight line. The estimates arrive over
--- the next frames; onDone() runs when all are in (only if something changed).
-function T.Refine(result, onDone)
-  if not (FP.Nav.Precise() and FP.Nav.Settings().rideTimes) then return end
-  local speed = T.CurrentSpeed()
-  local todo, left, changed = {}, 0, false
-  for i, st in ipairs(result.best.steps) do
-    if st.kind == "ride" and st.from and st.to and st.from.m and st.from.m == st.to.m then todo[#todo + 1] = { i = i, st = st } end
-  end
-  if #todo == 0 then return end
-  left = #todo
-  local function finished()
-    left = left - 1
-    if left == 0 and changed and onDone then onDone() end
-  end
-  for n, job in ipairs(todo) do
-    local st = job.st
-    local from = { map = st.from.m, x = st.from.x, y = st.from.y }
-    local to = { map = st.to.m, x = st.to.x, y = st.to.y }
-    local ok, cancel = pcall(FP.Nav.EstimateWalks, "FarmPlannerRide" .. n, from, { to }, function(costs)
-      local yards = costs and costs[1]
-      if type(yards) == "number" and yards > 0 and not st.refined then
-        local secs = yards / speed
-        result.best.total = result.best.total + (secs - st.secs)
-        st.secs, st.refined = secs, true
-        changed = true
-      end
-      finished()
-    end)
-    if not ok or not cancel then finished() end
-  end
-end
-
--- With Shortest Path Forever installed, its own plan (real terrain, every flight point, portal and teleport you have)
--- is asked for and shown as the answer; this addon's estimate stays as a comparison. onDone() runs when it arrives.
-function T.External(result, dest, onDone)
-  if not (FP.Nav.Precise() and FP.Nav.Settings().plan) then return end
-  local to = { map = dest.m, x = dest.x, y = dest.y }
-  local function got(route)
-    if not (route and type(route.legs) == "table" and #route.legs > 0 and tonumber(route.seconds)) then return end
-    result.external = route
-    if onDone then onDone() end
-  end
-  local ok, cancel, reason = pcall(FP.Nav.PlanRoute, "FarmPlannerTravel", "player", to, got)
-  if ok and not cancel and reason == "floor" then
-    local pm, px, py = FP.Vendors.PlayerPosition()
-    if pm then pcall(FP.Nav.PlanRoute, "FarmPlannerTravel", { map = pm, x = px, y = py }, to, got) end
-  end
-end
-
 function T.Lines(result)
   local lines = {}
   local best = result.best
-  local ext = result.external
-  if ext then
-    lines[#lines + 1] = string.format("|cff40ff40Fastest: about %s|r  |cff9d9d9d(Shortest Path Forever)|r", T.FormatTime(ext.seconds))
-    for i, leg in ipairs(ext.legs) do
-      lines[#lines + 1] = string.format("%d. %s  |cff9d9d9d(~%s)|r", i, leg.text or leg.mode or "?", T.FormatTime(tonumber(leg.seconds) or 0))
-    end
-    lines[#lines + 1] = ""
-    lines[#lines + 1] = string.format("|cff9d9d9dThis addon's own estimate: about %s|r", T.FormatTime(best.total))
-    return lines
-  end
   lines[#lines + 1] = string.format("|cff40ff40Fastest: about %s|r", T.FormatTime(best.total))
   if #best.steps == 0 then lines[#lines + 1] = "You are already there." end
   for i, st in ipairs(best.steps) do
-    lines[#lines + 1] = string.format("%d. %s  |cff9d9d9d(~%s%s)|r", i, st.text, T.FormatTime(st.secs), st.refined and ", by path" or "")
+    lines[#lines + 1] = string.format("%d. %s  |cff9d9d9d(~%s)|r", i, st.text, T.FormatTime(st.secs))
   end
   if #result.alternatives > 0 then
     lines[#lines + 1] = ""
@@ -464,40 +404,4 @@ function T.Lines(result)
     end
   end
   return lines
-end
-
--- /farm route debug: what the planner sees in this client (to find out why an option is or is not used).
-function T.Debug()
-  local say = FP.Plan.Say
-  local g = getGraph()
-  local pm, px, py = FP.Vendors.PlayerPosition()
-  say(string.format("position: map %s (%.1f, %.1f); %d graph nodes; %d flight points learned", tostring(pm), (px or 0) * 100, (py or 0) * 100, #g.nodes, learnedCount()))
-  local hearth = hearthInfo(g)
-  say("hearthstone: bound at " .. tostring(db().hearthAt or T.BindLocation()) .. " -> " .. (hearth and ("node " .. hearth.node.name .. ", " .. T.FormatTime(hearth.secs)) or "not usable (no match, no item or long cooldown)"))
-  for _, t in ipairs(T.Teleports()) do
-    say(string.format("teleport %s: known=%s, on=%s", t.label, tostring(t.known), tostring(t.enabled)))
-  end
-  local names = { "Darnassus", "Rut'theran Village", "Auberdine" }
-  for _, name in ipairs(names) do
-    local n = g.byName[name]
-    say(string.format("node %s: %s", name, n and ("continent " .. tostring(n.cont)) or "MISSING (zone name not found in this client)"))
-  end
-  local a, b = g.byName[names[1]], g.byName[names[2]]
-  if a and b then
-    local d = yards(a, b)
-    say("Darnassus to Rut'theran Village: " .. (d and FP.Units.Distance(d) or "no distance (different continent id or unknown)"))
-  end
-end
-
--- /farm route <place>
-function T.Slash(text)
-  local say = FP.Plan and FP.Plan.Say or print
-  if trim(text):lower() == "debug" then T.Debug() return end
-  local found = T.Search(text, 1)[1]
-  if not found then say("no place matches \"" .. text .. "\". Try a town, flight point or zone name.") return end
-  local res, why = T.Plan(found)
-  if not res then say("no route: " .. why) return end
-  say("route to " .. found.name .. ":")
-  for _, l in ipairs(T.Lines(res)) do say(l) end
-  FP.Journey.StartTravel(found, res)
 end

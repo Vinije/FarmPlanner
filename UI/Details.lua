@@ -109,6 +109,89 @@ local function sessionLines(a)
   }
 end
 
+-- The built-in planner's way to an area: { lines, total } or nil. Only used while no pathfinding addon guides you: it works
+-- from straight lines between known points, so it cannot know about walkable paths.
+local function plan(a, force)
+  if (FP.Nav.Precise() and not force) or not a.mapId then return nil end
+  local ok, res, why = pcall(FP.Travel.Plan, { name = "the area", m = a.mapId, x = a.tx or a.x, y = a.ty or a.y })
+  if ok and res then return res end
+  return nil, tostring(ok and why or res)
+end
+
+-- One short line in the normal details: how long the way is.
+local function wayLine(a)
+  local res = plan(a)
+  if not res then return nil end
+  return { "", string.format("Fastest way there: about |cffffffff%s|r  |cff9d9d9d(press Navigate for the steps)|r", FP.Travel.FormatTime(res.best.total)) }
+end
+
+-- The text of the session window while navigating to a point of the world map: who guides you and, when this addon is the
+-- guide, the suggested steps (compact).
+function D.PointNavText(target)
+  local N = FP.Nav
+  local lines = {
+    "|cffffd100" .. target.label .. "|r",
+    N.ProviderName() .. " is guiding you." .. (not target.free and " The timer starts when you arrive." or ""),
+  }
+  if N.lastError then lines[#lines + 1] = "|cffff8040It did not take the destination: " .. N.lastError .. ".|r" end
+  local failed = N.Precise() and N.GuideFailed()
+  if failed then
+    lines[#lines + 1] = "|cffff8040Shortest Path Forever found no walkable way (" .. failed .. "): this addon's own steps are shown instead.|r"
+  end
+  if N.Precise() and not failed then
+    lines[#lines + 1] = "Follow its tracker and arrow."
+  else
+    local res, why = plan(target.area, true)
+    lines[#lines + 1] = ""
+    if res then
+      local all = FP.Travel.Lines({ best = res.best, alternatives = {} })
+      for i = 1, math.min(#all, 8) do lines[#lines + 1] = all[i] end
+      if #all > 8 then lines[#lines + 1] = string.format("|cff9d9d9d... %d more steps|r", #all - 8) end
+    else
+      lines[#lines + 1] = "|cffff8080No route: " .. tostring(why) .. "|r"
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "|cff9d9d9dStraight-line steps, not walkable paths. Install Shortest Path Forever for precise navigation.|r"
+  end
+  return table.concat(lines, "\n")
+end
+
+-- The panel while navigating: who guides you, and the suggested steps when this addon is the guide.
+function D.NavText(state, a)
+  local N = FP.Nav
+  local item = state.item
+  local label = a.kind == "vendor" and ("Buy " .. (item and item.name or "the item") .. " from " .. (a.vendor and a.vendor.name or "the vendor"))
+    or ("Farm " .. (item and item.name or "here") .. " in " .. (a.zoneName or F.ZoneName(a)))
+  local lines = {
+    "|cff40ff40Navigating|r",
+    "|cffffd100" .. label .. "|r",
+    "",
+    N.ProviderName() .. " is guiding you." .. (a.kind ~= "vendor" and " The session starts when you arrive." or ""),
+  }
+  if N.lastError then lines[#lines + 1] = "|cffff8040Shortest Path Forever did not take it: " .. N.lastError .. ".|r" end
+  local failed = N.Precise() and N.GuideFailed()
+  if failed then
+    lines[#lines + 1] = "|cffff8040Shortest Path Forever found no walkable way (" .. failed .. "): this addon's own steps are shown instead.|r"
+  end
+  if N.Precise() and not failed then
+    lines[#lines + 1] = "Follow its tracker and arrow."
+  else
+    local res, why = plan(a, true)
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "|cffffd100Suggested way there|r"
+    if res then
+      for _, l in ipairs(FP.Travel.Lines(res)) do lines[#lines + 1] = l end
+    else
+      lines[#lines + 1] = "|cffff8080No route: " .. tostring(why) .. "|r"
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "|cff9d9d9dThese steps use straight lines between known points, not walkable paths. For precise navigation install Shortest Path Forever (or a similar addon) and select it in Settings > General > Navigation addon.|r"
+  end
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "|cff9d9d9dPress the red cross to stop navigating and go back to the details.|r"
+  return table.concat(lines, "\n")
+end
+
 -- A short written recommendation for the selected item.
 local function suggestionLines(state, a)
   local lines = { "", "|cffffd100Suggestion|r" }
@@ -161,6 +244,7 @@ function D.Text(state, a)
   elseif a.kind == "gather" then lines = gatherLines(state, a)
   elseif a.kind == "session" then lines = sessionLines(a)
   else lines = dropLines(state, a) end
+  for _, l in ipairs(wayLine(a) or {}) do lines[#lines + 1] = l end
   for _, l in ipairs(suggestionLines(state, a)) do lines[#lines + 1] = l end
   if a.kind ~= "vendor" then
     lines[#lines + 1] = ""

@@ -14,14 +14,14 @@ Farm & Travel Advisor is a World of Warcraft Forever addon for people who farm a
 - **Gathering**: herb nodes, mining veins and skinnable beasts, shown as areas in the same list.
 - **Mob filters**: level range ("My level -3 / +2"), hide elites, hide unknown levels, creature type, and No casters / Melee only (for example a mage farming melee humanoids).
 - **Map preview and zone background**: the zone map is drawn inside the addon with all results on it. Click a marker to select it.
-- **Journey**: pick an item, choose an area or a vendor and press **Navigate**. A small panel on your screen (top centre by default) guides you through the way (hearthstone, flight paths, boats, zeppelins, riding) one step at a time, with the distance and direction to the next point, a waypoint for each step and Back / Next buttons; it can also show all steps as a list. When you arrive, the farming session starts by itself (or press **Start session** whenever you like). Everything about it is a setting: on or off, one step or list, position (sliders or drag), size, opacity, lock, hints, next-step preview, whether to set the map waypoint and whether to move on automatically (Settings > Journey).
-- **Show on the world map**: areas are drawn on the real world map (**Show on map**); the current journey step sets a waypoint (TomTom arrow if installed, otherwise the built-in map pin).
-- **Farming session HUD**: the session starts automatically when your journey ends at the area, or manually with **Start session**. It tracks time, XP and XP/hour, farmed items, items per hour, and gold (looted coin plus vendor value of items) with gold per hour. Sessions are saved to a history, which the **Session history** button (or `/farm history`) shows with time, drops, XP and gold and their rates per hour. Click a session to see where it happened in the main view (the history window stays open), or press **Navigate there** to go back. Sessions saved before this feature only show their zone and item.
+- **Navigate**: pick an item, choose an area or a vendor and press **Navigate**. The destination goes to your navigation addon: [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever) when it is installed (real terrain paths, its own tracker and arrow), else TomTom, else the game's map pin (Settings > General > Navigation addon). Without a pathfinding addon the Details panel of the farm window shows suggested steps (hearthstone, teleports, flight paths, boats, zeppelins, the tram, riding) from the built-in planner; it works from straight lines between known points, not walkable paths, so install Shortest Path Forever (or a similar addon) for precise navigation. When you arrive, the farming session starts by itself (or press **Start session** whenever you like).
+- **Show on the world map**: areas are drawn on the real world map (**Show on map**).
+- **Ctrl + Shift + left click on the world map** navigates to that point (any place on the map, not only farm areas). The session window opens with the way: your navigation addon guides you, or, without one, the suggested steps from the built-in planner are listed there. It closes by itself when you arrive, or press **Stop**.
+- **Farming session HUD**: the session starts automatically when you arrive at the area, or manually with **Start session**. It tracks time, XP and XP/hour, farmed items, items per hour, and gold (looted coin plus vendor value of items) with gold per hour. Sessions are saved to a history, which the **Session history** button (or `/farm history`) shows with time, drops, XP and gold and their rates per hour. Click a session to see where it happened in the main view (the history window stays open), or press **Navigate there** to go back. Sessions saved before this feature only show their zone and item.
 - **Suggestions**: written advice about the mob levels in an area and the best drop spot overall.
 - **Efficiency ranking**: areas are ordered by estimated items per hour (spawn density, respawn, elites and how fast one player can clear them), not just by chance per kill. Your own saved sessions show up as "You measured ~N/h here".
 - **Route and warnings**: the selected area has a walking loop through its spawns, which you can draw on your **minimap** (the cogwheel button in the window corner, or `/farm minimap`: colour, thickness, opacity, stop dots, round or square minimap). It can also be drawn on the world map and the preview, both off by default. The Map areas category changes how areas are drawn (fill opacity, outline, labels, colour mode). Warnings for elites and mobs far above your level are shown in the details.
 - **Farm or buy**: the item's price (Auctionator or TSM if installed, otherwise the vendor sell price) and what farming is worth per hour.
-- **Travel tab**: the fastest way to any town, flight point, dungeon or raid entrance (including the Forever-only dungeons such as The Drowned City), zone, or a pin you drop on the map. It opens on the area you selected on the Farm tab (or tells you that nothing is selected), and always shows a map: the pin, the chosen farm area, or just the zone. It combines your hearthstone, flight paths, boats, zeppelins, the Deeprun Tram and riding, and shows the alternatives. Flight points you open in game are learned exactly; the built-in list and all times are approximations. You can pick where your hearthstone is bound (to see what rebinding would give you) and tick the teleport spells you have (mage, druid, shaman); they are ticked automatically when the spell is known. Spell reagents are not checked.
 - **Favourites, recent items, `/farm <item>` and tooltips**: quick access, plus a "farm here" line on item tooltips (hold Shift on an item once to look it up).
 - **Honest numbers**: drop chances come from your own kills, with a database estimate as a starting point. Anything unverified is clearly marked. Items per hour are estimates built on assumed respawn times and clear speed.
 - **Busy spinner**: a spinner and a short label in the window title bar show while a search or best-spot lookup is still calculating.
@@ -31,8 +31,8 @@ Farm & Travel Advisor is a World of Warcraft Forever addon for people who farm a
 
 - WoW Forever client (Interface 16001).
 - [LootInsight](https://www.curseforge.com/wow) 3.x, which provides the Forever spawn and drop data and records your kills. Without it only vendor and gathering search work.
-- Optional: [TomTom](https://www.curseforge.com/wow/addons/tomtom) for the navigation arrow.
-- Optional: [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever) (GPL-3.0, by cjber) to draw the real walking path of the current journey step on the minimap and the world map (Settings > Route > Walking path of the journey). Nothing of its data is copied; the addon only asks it for the path.
+- Optional: [TomTom](https://www.curseforge.com/wow/addons/tomtom) for the navigation arrow (used when Shortest Path Forever is not installed).
+- Optional: [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever) (GPL-3.0, by cjber): when installed, **Navigate** hands the way to it (real terrain paths, tracker and arrow), and farm loops are ordered and drawn over real walking paths (Settings > Route). Nothing of its data is copied; the addon only uses its public API.
 
 ## Installation
 
@@ -76,15 +76,15 @@ Use the filters in the right column to plan what you can actually kill: mob leve
 ### 5. Show it on the map and navigate
 
 - **Show on map** opens the world map with the areas drawn on it.
-- **Navigate** starts a journey to the selected area or vendor (see below).
+- **Navigate** sends the selected area or vendor to your navigation addon. The session starts when you arrive.
 - **Start session** starts counting a farming session right now, without travelling.
-- **Clear** removes the marks and the waypoint.
+- `/farm clear` removes the marks and the waypoint.
 
 ![World map overlay](docs/screenshots/05-worldmap.png)
 
 ### 6. Farm with the session HUD
 
-When your journey to a drop or gathering area ends, the session starts and the HUD opens (or press **Start session** to count from now, or **Start now** on the HUD while it is waiting). The HUD shows time, farmed items and rate, XP and gold per hour. Use **Pause / Resume**, **Stop** (saves the session and prints a summary) or **Hide**. Show or hide it again with the **Session HUD** button or `/farm hud`.
+When you arrive at a drop or gathering area, the session starts and the HUD opens (or press **Start session** to count from now, or **Start now** on the HUD while it is waiting). The HUD shows time, farmed items and rate, XP and gold per hour. Use **Pause / Resume**, **Stop** (saves the session and prints a summary) or **Hide**. Show or hide it again with the **Session HUD** button or `/farm hud`.
 
 ![Session HUD](docs/screenshots/06-hud.png)
 
@@ -94,15 +94,9 @@ When your journey to a drop or gathering area ends, the session starts and the H
 | --- | --- |
 | `/farm`, `/fp`, `/farmplanner` | Open or close the window |
 | `/farm <item name or link>` | Open the window on that item, searching the whole world |
-| `/farm go <item>` | No window: find the most efficient place for the item and start a journey there |
-| `/farm route <place>` | Fastest way to a town, flight point, dungeon or zone (hearthstone, flight paths, boats, riding), as a journey |
-| `/farm journey` | Show or hide the journey panel, and list its steps in chat |
-| `/farm next` / `/farm back` | Move to the next / previous step of the journey |
-| `/farm stopjourney` | Cancel the journey |
+| `/farm go <item>` | No window: find the most efficient place for the item and navigate there |
 | `/farm start` | Start a farming session for the selected item and area now |
-| `/farm travel` | Open the Travel tab |
 | `/farm minimap` | Open the settings page (categories: Route, Map areas, General) |
-| `/farm route debug` | Print what the travel planner sees: bind location, known teleports, node positions |
 | `/farm fav <item>`, `/farm recent` | Toggle or list favourites, list recent items |
 | `/farm tooltip` | Turn the "farm here" line on item tooltips on or off |
 | `/farm help` | List the commands |
@@ -112,7 +106,8 @@ When your journey to a drop or gathering area ends, the session starts and the H
 | `/farm clear` | Remove map marks and the waypoint |
 | `/farm export` | Save the kills and drops LootInsight recorded (and the vendor stock you have seen) so they can be merged into the shipped data; then `/reload` (see below) |
 | `/farm where` | Print your map id, coordinates and known spawn count (for checking data) |
-| `/farm path` | Print why the walking path is or is not drawn (Shortest Path Forever found, settings, journey step, last answer) |
+| `/farm map` | Print why the loop of the selected area is or is not drawn on the minimap and the world map |
+| `/farm nav` | Print which navigation addon is used (Shortest Path Forever, TomTom or the map pin) and what is installed |
 | `/farm debug` | Print what data the addon found (useful for bug reports) |
 
 ## How the numbers work
@@ -135,9 +130,9 @@ Everything hangs off one shared table, `FP` (the second value every file receive
 | `Data/` | Generated data (vendors, gathering, drops, mob levels, item names, shipped evidence); never edited by hand |
 | `World/` | World data access: `Data.lua` (spawns, drop rates), `Vendors.lua` (vendors and their stock), `Gather.lua` (herbs, ore, skinning), `Export.lua` (`/farm export`) |
 | `Farm/` | Farming: `Planner.lua` (finding and ranking areas), `Plan.lua` (favourites, price comparison, tooltips), `Session.lua` (sessions, the HUD, their history data) |
-| `Travel/` | Getting there: `Nav.lua` (the navigation provider: Shortest Path Forever or built-in), `Travel.lua`, `TravelData.lua` (travel graph and shortest-route search), `Journey.lua` (steps, waypoints, arrival), `Paths.lua` (real walking paths and loops from Shortest Path Forever) |
-| `Map/` | Maps: `Map.lua` (world map overlay), `MapArt.lua` (zone map drawing), `RouteView.lua` (minimap route display) |
-| `UI/` | The windows: `State.lua`, `Layout.lua` (every position and size), `Widgets.lua`, `Format.lua`, `Details.lua`, the farm tab (`Preview.lua`, `Search.lua`, `Filters.lua`, `Results.lua`), `TravelUI.lua`, `Settings.lua`, `History.lua`, `JourneyHud.lua`, `Sections.lua`, and `Window.lua` (the window frame, tabs and the public `UI.*` functions, loaded last) |
+| `Travel/` | The built-in fallback: `Travel.lua` (suggested steps: Dijkstra over straight-line estimates), `TravelData.lua` (flight points, docks, links, teleports) |
+| `Map/` | Maps and navigation: `Nav.lua` (hands the destination to Shortest Path Forever, TomTom or the map pin), `Map.lua` (world map overlay), `MapArt.lua` (zone map drawing), `RouteView.lua` (minimap route display), `WalkLoops.lua` (farm loops over real terrain, with Shortest Path Forever) |
+| `UI/` | The windows: `State.lua`, `Layout.lua` (every position and size), `Widgets.lua`, `Format.lua`, `Details.lua`, the farm tab (`Preview.lua`, `Search.lua`, `Filters.lua`, `Results.lua`), `Settings.lua`, `History.lua`, `Sections.lua`, and `Window.lua` (the window frame, tabs and the public `UI.*` functions, loaded last) |
 
 To add a setting, add one line to its category in `UI/Settings.lua`. To add saved data, add the table to `DB.lua` (and a migration if the shape of old data changes). To add a farm-tab widget, put its position in `UI/Layout.lua` and build it in the matching `UI/*.lua`.
 
@@ -146,7 +141,7 @@ To add a setting, add one line to its category in `UI/Settings.lua`. To add save
 ```
 pip install lupa
 python tests/run.py          # all tests
-python tests/run.py travel   # files whose name contains "travel"
+python tests/run.py nav      # files whose name contains "nav"
 ```
 
 The tests run the real addon files in a Lua 5.1 interpreter (the version WoW uses) with stand-ins for the game API (`tests/stubs.lua`) and a small fake world (`tests/fixtures.lua`). They cover the planner, the travel routes, the saved-variable migrations and the window's workflows (opening, searching, drop-downs, sessions, tabs). They check logic and wiring, not how things look. CI runs them before packaging a release.
@@ -185,7 +180,7 @@ Farm & Travel Advisor is released under the **GNU GPL v3** (see `LICENSE`).
 
 - Vendor, gathering, drop-chance, level and item-name data are derived from [Forever Item Finder](https://www.curseforge.com/wow) (GPL-3.0).
 - Spawn and drop lists come from [LootInsight](https://www.curseforge.com/wow), which in turn uses public Wowhead Forever captures.
-- Optional walking paths: [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) (GPL-3.0-or-later), used through its public API only.
+- Optional navigation and walking paths: [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) (GPL-3.0-or-later), used through its public API only.
 - Minimap button: LibStub, CallbackHandler, LibDataBroker and LibDBIcon.
 
 Issues and pull requests are welcome.

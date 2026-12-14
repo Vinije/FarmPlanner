@@ -89,7 +89,7 @@ end
 
 -- Called when the player starts navigating to a farming area; the timer starts on arrival.
 function S.Prepare(area, itemId, itemName)
-  if cur and cur.state == "running" then S.Stop(true) end
+  if cur and cur.state == "running" then S.Stop(true, true) end
   cur = {
     state = "pending", area = area, itemId = itemId, itemName = itemName, mapId = area.mapId,
     stats = newStats(), elapsed = 0, startedAt = nil,
@@ -104,6 +104,7 @@ function S.Start()
   cur.wallStart = time and time() or 0
   S.StopArrivalWatch()
   if UnitXP then lastXP, lastXPMax = UnitXP("player"), UnitXPMax("player") end
+  if FP.UI and FP.UI.frame then FP.UI.RenderDetails() end   -- the navigation view of the details ends on arrival
 end
 
 -- Starts a session at once (the player is already at the area, or wants to count from now).
@@ -161,14 +162,19 @@ function S.PackArea(a)
   return out
 end
 
--- Ends the session, stores it in the history and returns the final numbers.
-function S.Stop(silent)
+-- Ends the session, stores it in the history and returns the final numbers. Unless keepNav is set, the navigation that
+-- was guiding you to the area (Shortest Path Forever, TomTom or the map pin) is cancelled with it.
+function S.Stop(silent, keepNav)
   if not cur then return nil end
   local snap = S.Snapshot()
   local wasStarted = cur.startedAt ~= nil or cur.elapsed > 0
   local area = cur.area
   S.StopArrivalWatch()
   cur = nil
+  if not keepNav then
+    if FP.Nav then FP.Nav.Cancel() end
+    if FP.Map then FP.Map.ClearWaypoint() end
+  end
   if wasStarted and snap.secs > 0 then
     local d = db()
     d.sessions = d.sessions or {}
@@ -182,6 +188,7 @@ function S.Stop(silent)
     if not silent then S.PrintSummary(snap) end
   end
   S.RefreshHUD()
+  if FP.UI and FP.UI.frame then FP.UI.RenderDetails() end
   return snap
 end
 
@@ -345,7 +352,14 @@ local function buildHUD()
     S.RefreshHUD()
   end)
   f.stop = button("Stop", 90, function()
-    S.Stop()
+    local t = FP.Nav and FP.Nav.target
+    if not S.State() and t and t.free then
+      FP.Nav.Cancel()
+      FP.Map.ClearWaypoint()
+      S.RefreshHUD()
+    else
+      S.Stop()
+    end
   end)
   f.hide = button("Hide", 172, function() S.ShowHUD(false) end)
 
@@ -362,6 +376,29 @@ end
 function S.RefreshHUD()
   if not hud or not hud:IsShown() then return end
   local s = S.Snapshot()
+  local target = FP.Nav and FP.Nav.target
+  if not s and target and target.free then
+    -- navigating to a point of the world map: the window explains the way, and ends when you arrive
+    if S.HasArrived({ mapId = target.area.mapId, x = target.area.x, y = target.area.y, rx = 0.012, ry = 0.018 }) then
+      FP.Nav.Cancel()
+      FP.Map.ClearWaypoint()
+      DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "you have arrived at " .. target.label .. ".")
+    else
+      hud.title:SetText("Navigating")
+      hud.text:SetText(FP.Details.PointNavText(target))
+      hud.primary:Hide()
+      hud.stop:Show()
+      hud.stop:SetText("Stop")
+      hud:SetWidth(310)
+      hud.text:SetWidth(292)
+      local h = hud.text:GetStringHeight()
+      hud:SetHeight(type(h) == "number" and math.min(420, math.max(110, h + 74)) or 200)
+      return
+    end
+  end
+  hud:SetWidth(250)
+  hud.text:SetWidth(232)
+  hud:SetHeight(168)
   if not s then
     hud.title:SetText("Farming session")
     hud.text:SetText("No active session.\nPick an area and press Navigate (the session starts when you arrive), or press Start session in the window.")
@@ -375,7 +412,17 @@ function S.RefreshHUD()
   if s.state == "pending" then
     hud.primary:SetText("Start now")
     hud.stop:SetText("Cancel")
-    hud.text:SetText("Heading to the farming area.\nThe timer starts when you arrive.")
+    -- after Navigate: the way there (the guiding addon, or the suggested steps) until you arrive
+    local t = FP.Nav and FP.Nav.target
+    if t and not t.free and t.label and cur and t.area == cur.area then
+      hud.text:SetText(FP.Details.PointNavText(t))
+      hud:SetWidth(310)
+      hud.text:SetWidth(292)
+      local h = hud.text:GetStringHeight()
+      hud:SetHeight(type(h) == "number" and math.min(420, math.max(110, h + 74)) or 200)
+    else
+      hud.text:SetText("Heading to the farming area.\nThe timer starts when you arrive.")
+    end
     return
   end
   hud.primary:SetText(s.state == "paused" and "Resume" or "Pause")

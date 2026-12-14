@@ -4,7 +4,7 @@ local ADDON, FP = ...
 -- corner (y is negative downwards). Change a number here and every widget that uses it moves with it.
 FP.Layout = {
   WIDTH = 1146, HEIGHT = 684,
-  PAGE_BG = { 0.05, 0.052, 0.062 },   -- the colour of the window and of the pages (the active tab uses it too)
+  PAGE_BG = { 0.05, 0.052, 0.062 },   -- the colour of the window and of the pages 
 
   -- left side: search row, map, result buttons, actions
   LEFT = 12,
@@ -26,11 +26,10 @@ FP.Layout = {
   BOTTOM_BTN_Y = 16, MAIN_BTN = 44, MAIN_BTN_GAP = 16,   -- Navigate and Show on map, centred at the bottom of the side column
   FAV_SIZE = 30,
 
-  -- header: logo and name on a dark strip, then the tabs
+  -- header: logo and name on a dark strip
   HEADER_H = 64,
   LOGO_X = 14, LOGO_SIZE = 52, TITLE_X = 78,
-  TABS_X = 481, TAB_W = 90, TAB_STEP = 91, TAB_H = 28, TAB_RISE = 6,   -- the tabs sit on the header line, like pages
-  BUSY_X = 690,
+  BUSY_X = 470,
   CORNER_BTN = 32, CORNER_GAP = 8, CORNER_MARGIN = 14,   -- history, settings and close buttons
   HEADER_Y = -72,
 

@@ -59,15 +59,6 @@ function V.ItemName(itemId)
   return data() and data().names[itemId] or nil
 end
 
--- { {id=, name=}, ... } of every item at least one vendor sells.
-function V.AllItems()
-  local out = {}
-  local d = data()
-  if not d then return out end
-  for id, name in pairs(d.names) do out[#out + 1] = { id = id, name = name } end
-  return out
-end
-
 local function playerSide()
   local faction = UnitFactionGroup and UnitFactionGroup("player")
   if faction == "Alliance" then return "a" end
@@ -150,21 +141,6 @@ end
 
 V.WorldPos = worldPos
 
--- The same point on another map of the same continent (a city map instead of the zone around it), as x, y in 0..1,
--- or nil when it is not on that map.
-function V.ToMap(map, x, y, targetMap)
-  if map == targetMap then return x, y end
-  if not (C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return nil end
-  local continent, wx, wy = worldPos(map, x, y)
-  if not continent then return nil end
-  -- returns the map id, then the position
-  local ok, _, pos = pcall(C_Map.GetMapPosFromWorldPos, continent, CreateVector2D(wx, wy), targetMap)
-  if not ok or type(pos) ~= "table" or not pos.GetXY then return nil end
-  local tx, ty = pos:GetXY()
-  if not tx or secret(tx) or tx < 0 or tx > 1 or ty < 0 or ty > 1 then return nil end
-  return tx, ty
-end
-
 -- Yards between two map points, or nil when they are on different continents (or unknown).
 function V.Distance(mapA, xa, ya, mapB, xb, yb)
   local ca, ax, ay = worldPos(mapA, xa, ya)
@@ -239,10 +215,10 @@ function V.ScanMerchant()
     end
   end
   V.RecordStock(npcId, items)
-  local j = FP.Journey and FP.Journey.Get()
-  local want = j and j.item and j.area and j.area.vendor
-  if want and want.id == npcId and V.Status(npcId, j.item.id) == "out" then
-    DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. want.name .. " has no " .. j.item.name
+  local t = FP.Nav and FP.Nav.target
+  local want = t and t.item and t.area and t.area.vendor
+  if want and want.id == npcId and V.Status(npcId, t.item.id) == "out" then
+    DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. want.name .. " has no " .. t.item.name
       .. " right now: sold out (limited stock comes back later) or no longer sold. It is ranked lower; search again for the next vendor.")
     if FP.UI and FP.UI.frame and FP.UI.Recompute then FP.UI.Recompute() end
   end
