@@ -1,21 +1,19 @@
 local ADDON, FP = ...
 
--- Travel planner: the fastest way to a place by combining riding, flight points, boats, zeppelins, the tram
+-- The built-in travel planner, used when no pathfinding addon is the navigation addon (Map/Nav.lua): suggested steps
+-- from straight lines between known points (it knows nothing about walkable paths). It combines riding, flight points, boats, zeppelins, the tram
 -- and your hearthstone. Nodes and links come from TravelData.lua plus the flight points you opened in game;
 -- the shortest path is found with Dijkstra's algorithm over estimated seconds.
 local T = {}
 FP.Travel = T
 
-T.SPEEDS = {
-  { name = "Walking", v = 7 },
-  { name = "Slow mount", v = 11 },
-  { name = "Fast mount", v = 14 },
-  { name = "Flying mount", v = 28 },
-}
-
--- "Walking (7 yd/s)" in the unit the player chose.
-function T.SpeedText(s)
-  return string.format("%s (%s)", s.name, FP.Units.Speed(s.v))
+-- Your speed on the ground, detected every time it is asked for: on foot (7 yd/s) or the speed of the mount you are on.
+-- A fast ride is 14 yd/s; when the game cannot say how fast the mount is, a slow mount (11 yd/s) is assumed.
+function T.CurrentSpeed()
+  if not (IsMounted and IsMounted()) then return 7 end
+  local _, run = GetUnitSpeed("player")
+  if type(run) == "number" and run > 7.5 then return run end
+  return 11
 end
 
 local TAXI_SPEED, TAXI_OVERHEAD = 32, 25   -- yards per second on a flight path, plus take-off and landing
@@ -25,7 +23,7 @@ local FALLBACK_YARDS = 1800                 -- rough size of a zone map, only us
 local ISLANDS = { ["teldrassil"] = "teldrassil", ["darnassus"] = "teldrassil" }
 
 local function db()
-  return FP.DB.Section("travel", { speed = 2, hearth = true, links = true })
+  return FP.DB.Section("travel", { hearth = true, links = true })
 end
 T.Settings = db
 
@@ -291,7 +289,7 @@ end
 
 local function describe(step)
   local k = step.kind
-  if k == "ride" then return "Ride to " .. step.to.name end
+  if k == "ride" then return "Go to " .. step.to.name end
   if k == "fly" then return string.format("Fly from %s to %s", step.from.name, step.to.name) end
   if k == "hearth" then return string.format("Use your hearthstone (bound at %s)", step.label or step.to.name) end
   if k == "walk" then return string.format("Walk from %s to %s", step.from.name, step.to.name) end
@@ -312,7 +310,7 @@ function T.Plan(dest)
   if not pm then return nil, "your position is unknown here (instance or loading screen)" end
   local g = getGraph()
   local s = db()
-  local speed = (T.SPEEDS[s.speed] or T.SPEEDS[2]).v
+  local speed = T.CurrentSpeed()
   local start = { name = "your position", kind = "start", m = pm, x = px, y = py }
   worldOf(start)
   local goal = { name = dest.name or "destination", kind = "dest", m = dest.m, x = dest.x, y = dest.y }
@@ -352,7 +350,7 @@ function T.Plan(dest)
   if used.fly then alt("Without flight paths", { fly = false, links = s.links, hearth = s.hearth, teleports = true }) end
   local ride = run({ fly = false, links = false, hearth = false, teleports = false })
   if ride and (#best.steps > 1 or (best.steps[1] and best.steps[1].kind ~= "ride")) then
-    alts[#alts + 1] = { label = "Riding only", route = ride }
+    alts[#alts + 1] = { label = "On the ground only", route = ride }
   end
   return { best = best, alternatives = alts, hearth = hearth ~= nil }
 end
@@ -406,40 +404,4 @@ function T.Lines(result)
     end
   end
   return lines
-end
-
--- /farm route debug: what the planner sees in this client (to find out why an option is or is not used).
-function T.Debug()
-  local say = FP.Plan.Say
-  local g = getGraph()
-  local pm, px, py = FP.Vendors.PlayerPosition()
-  say(string.format("position: map %s (%.1f, %.1f); %d graph nodes; %d flight points learned", tostring(pm), (px or 0) * 100, (py or 0) * 100, #g.nodes, learnedCount()))
-  local hearth = hearthInfo(g)
-  say("hearthstone: bound at " .. tostring(db().hearthAt or T.BindLocation()) .. " -> " .. (hearth and ("node " .. hearth.node.name .. ", " .. T.FormatTime(hearth.secs)) or "not usable (no match, no item or long cooldown)"))
-  for _, t in ipairs(T.Teleports()) do
-    say(string.format("teleport %s: known=%s, on=%s", t.label, tostring(t.known), tostring(t.enabled)))
-  end
-  local names = { "Darnassus", "Rut'theran Village", "Auberdine" }
-  for _, name in ipairs(names) do
-    local n = g.byName[name]
-    say(string.format("node %s: %s", name, n and ("continent " .. tostring(n.cont)) or "MISSING (zone name not found in this client)"))
-  end
-  local a, b = g.byName[names[1]], g.byName[names[2]]
-  if a and b then
-    local d = yards(a, b)
-    say("Darnassus to Rut'theran Village: " .. (d and FP.Units.Distance(d) or "no distance (different continent id or unknown)"))
-  end
-end
-
--- /farm route <place>
-function T.Slash(text)
-  local say = FP.Plan and FP.Plan.Say or print
-  if trim(text):lower() == "debug" then T.Debug() return end
-  local found = T.Search(text, 1)[1]
-  if not found then say("no place matches \"" .. text .. "\". Try a town, flight point or zone name.") return end
-  local res, why = T.Plan(found)
-  if not res then say("no route: " .. why) return end
-  say("route to " .. found.name .. ":")
-  for _, l in ipairs(T.Lines(res)) do say(l) end
-  FP.Journey.StartTravel(found, res)
 end

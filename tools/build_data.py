@@ -24,6 +24,9 @@ def q(s):
 
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SRC
+    if not os.path.isfile(src):
+        raise SystemExit("Items.lua not found: " + src)
+    os.makedirs(os.path.join(ROOT, "Data"), exist_ok=True)
     with open(src, encoding="utf-8") as f:
         text = f.read()
     build = re.search(r'^D\.build = "([^"]*)"', text, re.M).group(1)

@@ -6,7 +6,7 @@ local DB = {}
 FP.DB = DB
 
 -- Raise this and add a step to MIGRATIONS whenever saved data changes shape.
-local VERSION = 2
+local VERSION = 3
 
 -- Tables every profile has (created when missing, never overwritten).
 local DEFAULT_TABLES = { "sessions", "favorites", "recent", "filter", "taxi", "route", "travel", "npc" }
@@ -19,6 +19,12 @@ local MIGRATIONS = {
   [2] = function(d)
     -- the shopping list was removed
     d.needs = nil
+  end,
+  [3] = function(d)
+    -- the journey panel was removed (navigation is left to Shortest Path Forever, TomTom or the pin)
+    d.journeyHud, d.journeyMode = nil, nil
+    if type(d.route) == "table" then d.route.pathMinimap, d.route.pathWorld = nil, nil end
+    if type(d.nav) == "table" then d.nav.guidance, d.nav.plan, d.nav.rideTimes = nil, nil, nil end
   end,
 }
 

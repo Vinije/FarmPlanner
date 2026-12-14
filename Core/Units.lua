@@ -22,9 +22,3 @@ function U.Distance(yards)
   if v >= 1000 then return string.format("%.1f km", v / 1000) end
   return string.format("%.0f %s", v, m and "m" or "yd")
 end
-
--- A speed in yards per second, e.g. "7 yd/s" or "6 m/s".
-function U.Speed(yardsPerSecond)
-  if U.IsMetric() then return string.format("%.0f m/s", yardsPerSecond * METERS_PER_YARD) end
-  return string.format("%.0f yd/s", yardsPerSecond)
-end

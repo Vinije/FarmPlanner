@@ -9,3 +9,6 @@ ignore:
   - RELEASING.md
   - .github
   - .gitignore
+
+optional-dependencies:
+  - shortest-path-forever

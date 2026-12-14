@@ -48,7 +48,16 @@ function UI.RenderDetails()
     f.favButton.icon:SetAlpha(fav and 1 or 0.6)
   end
 
-  f.details:SetText(Details.Text(state, a))
+  -- while navigating to the selected area the panel explains the navigation; the red cross goes back to the details
+  local nav = state.navigating
+  if nav and not (a and a == nav.area and (a.kind == "vendor" or FP.Session.State() == "pending")) then
+    state.navigating = nil
+    nav = nil
+  end
+  f.stopNav:SetShown(nav ~= nil)
+  f.details:SetText(nav and Details.NavText(state, a) or Details.Text(state, a))
+  UI.FitDetails(nav and "nav" or (a and tostring(state.areaIdx) or ""))
+  if UI.KeepFarmHidden then UI.KeepFarmHidden() end
 end
 
 -- Runs the search for the current zone and item and shows the result.
@@ -81,25 +90,39 @@ function UI.Recompute()
   UI.PushToMap()
 end
 
--- The selected result as a destination for the travel planner.
-function UI.SelectedDestination()
-  local a = UI.CurrentArea()
-  if not a then return nil end
-  local label = a.kind == "vendor" and a.vendor.name
-    or ((state.item and state.item.name or "Farm area") .. " - " .. (a.zoneName or F.ZoneName(a)))
-  -- rx, ry, ax, ay: the farm area itself (centre and size), so the Travel tab can show it on its map
-  return { name = label, m = a.mapId, x = a.tx, y = a.ty, rx = a.rx, ry = a.ry, ax = a.x, ay = a.y }
-end
-
--- The "Navigate" button: plans the way (hearthstone, flights, boats, riding) and starts a journey. The journey
--- panel on screen guides step by step and the farming session starts on arrival.
-function UI.StartJourney()
+-- The "Navigate" button: hands the selected area or vendor to the navigation addon (Shortest Path Forever, TomTom or the
+-- map pin). The farming session starts when you arrive.
+function UI.StartNavigation()
   local a = UI.CurrentArea()
   if not a or not state.item then return end
   UI.PushToMap()
-  FP.Journey.StartFor(a, state.item)
-  -- the Travel tab shows the route and the map for the selected area; the journey panel guides on screen
-  UI.frame.selectTab("travel")
+  FP.Nav.Start(a, state.item)
+  state.navigating = { area = a }
+  UI.RenderDetails()
+end
+
+-- The red cross in the details while navigating: takes the destination back and shows the details again.
+function UI.StopNavigation()
+  if FP.Session.State() == "pending" then
+    FP.Session.Stop(true)   -- cancels the navigation with it
+  else
+    FP.Nav.Cancel()
+    FP.Map.ClearWaypoint()
+  end
+  state.navigating = nil
+  UI.RenderDetails()
+end
+
+-- Sizes the scrolled details to their text; a new selection starts at the top.
+local shownKey
+function UI.FitDetails(key)
+  local f = UI.frame
+  local h = f.details:GetStringHeight()
+  if type(h) == "number" then f.detailsContent:SetHeight(math.max(h + 8, L.DETAILS_H)) end
+  if key ~= shownKey then
+    shownKey = key
+    f.detailsScroll:SetVerticalScroll(0)
+  end
 end
 
 -- The "Start session" button: counts from now, without travelling first.
@@ -109,13 +132,12 @@ function UI.StartSessionHere()
     UI.Chat("pick an item and a farming area in the window first, then start the session.")
     return
   end
-  local j = FP.Journey.Get()
-  if j and not j.done and j.area == a then
-    FP.Journey.StartSessionNow()
+  if FP.Session.State() == "pending" then
+    FP.Session.Start()
   else
     FP.Session.StartNow(a, state.item.id, state.item.name)
-    UI.Chat("session started for " .. state.item.name .. ". Stop it with the HUD or /farm stop.")
   end
+  UI.Chat("session started for " .. state.item.name .. ". Stop it with the HUD or /farm stop.")
 end
 function UI.BuildResults(f)
   local x = L.RIGHT
@@ -126,9 +148,16 @@ function UI.BuildResults(f)
   f.summary:SetJustifyH("LEFT")
   f.summary:SetJustifyV("TOP")
 
-  f.details = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  f.details:SetPoint("TOPLEFT", x, L.DETAILS_Y)
-  f.details:SetSize(L.DETAILS_W, L.DETAILS_H)
+  -- the details scroll: they are longer than the panel
+  f.detailsScroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+  f.detailsScroll:SetPoint("TOPLEFT", x, L.DETAILS_Y)
+  f.detailsScroll:SetSize(L.DETAILS_W - 26, L.DETAILS_H)
+  f.detailsContent = CreateFrame("Frame", nil, f.detailsScroll)
+  f.detailsContent:SetSize(L.DETAILS_W - 26, L.DETAILS_H)
+  f.detailsScroll:SetScrollChild(f.detailsContent)
+  f.details = f.detailsContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.details:SetPoint("TOPLEFT", 0, 0)
+  f.details:SetWidth(L.DETAILS_W - 26)
   f.details:SetJustifyH("LEFT")
   f.details:SetJustifyV("TOP")
   f.details:SetSpacing(2)
@@ -162,11 +191,13 @@ function UI.BuildResults(f)
     UI.PushToMap()
     Map.OpenZone(a.mapId)
   end, "Show on the world map: opens the map at the selected area and marks it.")
-  f.goButton = actionButton("Navigate", first + L.MAIN_BTN + L.MAIN_BTN_GAP, UI.StartJourney,
-    "Navigate: plans the way (hearthstone, flights, boats, riding) and guides you step by step. The session starts when you arrive.")
+  f.goButton = actionButton("Navigate", first + L.MAIN_BTN + L.MAIN_BTN_GAP, UI.StartNavigation,
+    "Navigate: sends the selected place to your navigation addon (Shortest Path Forever, TomTom or the map pin, see Settings > General). The session starts when you arrive.")
 
   -- smaller buttons under the result buttons
   local y = L.ACTION_Y
+  f.stopNav = W.CloseButton(f, -54, -74, L.FAV_SIZE, function() UI.StopNavigation() end, "Stop navigating and go back to the details")
+  f.stopNav:Hide()
   f.favButton = W.IconButton(f, "Favourite", L.FAV_SIZE, -18, -74, function()
     if not state.item then return end
     FP.Plan.ToggleFavorite(state.item.id)

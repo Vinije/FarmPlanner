@@ -20,8 +20,14 @@ local FrameMT = { __index = function(t, k)
   if type(k) == "string" and k:match("^%u") then return function() return dummy end end
 end }
 
-local function newFrame(parent)
-  return setmetatable({ _scripts = {}, _hooks = {}, _shown = true, _text = "", _parent = parent }, FrameMT)
+local function newFrame(parent, region)
+  local f = setmetatable({ _scripts = {}, _hooks = {}, _shown = true, _text = "", _parent = parent }, FrameMT)
+  if parent then
+    local list = region and "_regions" or "_children"
+    parent[list] = parent[list] or {}
+    table.insert(parent[list], f)
+  end
+  return f
 end
 
 function Frame:SetScript(name, fn) self._scripts[name] = fn end
@@ -60,9 +66,11 @@ function Frame:GetVerticalScroll() return 0 end
 function Frame:GetFrameLevel() return 1 end
 function Frame:GetWidth() return 100 end
 function Frame:GetHeight() return 20 end
-function Frame:CreateTexture() return newFrame(self) end
-function Frame:CreateFontString() return newFrame(self) end
-function Frame:CreateLine() return newFrame(self) end
+function Frame:CreateTexture() return newFrame(self, true) end
+function Frame:CreateFontString() return newFrame(self, true) end
+function Frame:CreateLine() return newFrame(self, true) end
+function Frame:GetChildren() return unpack(rawget(self, "_children") or {}) end
+function Frame:GetRegions() return unpack(rawget(self, "_regions") or {}) end
 function Frame:Click()
   if self._enabled ~= false and self._scripts.OnClick then self._scripts.OnClick(self, "LeftButton") end
 end

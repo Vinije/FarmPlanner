@@ -71,5 +71,44 @@ test("measured rates use only sessions of five minutes or more", function()
   eq(Planner.Measured(4306, ZONE["Westfall"]), nil)
 end)
 
+test("export lists recorded kills and drops, and shipped evidence adds to the player's own", function()
+  local saved = { _G.LootTooltipRetailNpcKills, _G.LootTooltipRetailNpcItemKills, _G.LootTooltipRetailObservedLoot, FP.Evidence }
+  _G.LootTooltipRetailNpcKills = { [100] = 20, [50] = 3 }
+  _G.LootTooltipRetailNpcItemKills = { [100] = { [4306] = 5, [9] = 99 } }
+  _G.LootTooltipRetailObservedLoot = { [50] = { [7] = 1 } }
+  local text, mobs, drops = FP.Export.Build()
+  eq(text, "FPX1;50:3:7.1;100:20:9.20,4306.5")
+  eq(mobs, 2)
+  eq(drops, 3)
+  FP.Evidence = { [100] = "30|4306.10" }
+  local p, hits, kills = Data.GetRate(100, 4306)
+  eq(hits, 15)
+  eq(kills, 50)
+  ok(Data.NpcDrops(100, 4306), "shipped evidence counts as a drop")
+  _G.LootTooltipRetailNpcKills, _G.LootTooltipRetailNpcItemKills, _G.LootTooltipRetailObservedLoot, FP.Evidence = unpack(saved, 1, 4)
+end)
+test("vendor stock is recorded: confirmed first, sold-out ranked last, nobody hidden", function()
+  local V = FP.Vendors
+  local sellers = V.Sellers(2449)
+  ok(#sellers >= 3, "earthroot has database vendors")
+  local a, b = sellers[1].id, sellers[2].id
+  FP.DB.Get().vendorStock = nil
+  eq(V.Status(a, 2449), nil)
+  V.RecordStock(a, { 1 })
+  eq(V.Status(a, 2449), "out")
+  eq(#V.Sellers(2449), #sellers, "a vendor without it is kept, not hidden")
+  V.RecordStock(b, { { 2449, 1 } })
+  local status, count = V.Status(b, 2449)
+  eq(status, "confirmed")
+  eq(count, 1)
+  V.RecordStock(b, { 3 })   -- the limited item sold out
+  local _, _, wasLimited = V.Status(b, 2449)
+  ok(wasLimited, "remembered as limited stock")
+  V.RecordStock(b, { { 2449, 1 } })
+  local rows = V.Nearest(2449)
+  eq(rows[1].npc.id, b, "the confirmed vendor is first")
+  eq(rows[#rows].npc.id, a, "the vendor seen without it is last")
+  FP.DB.Get().vendorStock = nil
+end)
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

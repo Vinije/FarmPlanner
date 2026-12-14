@@ -10,10 +10,81 @@ local ROW_H = W.ROW_H
 
 local BACKDROP = {
   bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-  edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
   tile = true, tileSize = 16,
-  insets = { left = 3, right = 3, top = 3, bottom = 3 },
 }
+
+-- The frame style of the icons: a dark outline, a gold bevel and a light inner edge, with gold studs in the corners of
+-- big windows. W.GoldFrame(frame) draws 4 px inside the frame's edge (3 px for W.GoldFrame(frame, true), thin and
+-- without studs, for small panels and sections). The backdrop of the frame must have no edge of its own.
+local RINGS_BIG = {
+  { 1, { 0.04, 0.03, 0.01, 1 } },
+  { 1, { 0.78, 0.6, 0.2, 1 } },
+  { 1, { 0.58, 0.43, 0.14, 1 } },
+  { 1, { 0.96, 0.82, 0.42, 0.9 } },
+}
+local RINGS_THIN = {
+  { 1, { 0.04, 0.03, 0.01, 1 } },
+  { 1, { 0.7, 0.54, 0.19, 1 } },
+  { 1, { 0.2, 0.15, 0.06, 1 } },
+}
+
+function W.GoldFrame(frame, thin)
+  local inset = 0
+  for _, ring in ipairs(thin and RINGS_THIN or RINGS_BIG) do
+    local c = ring[2]
+    local function line(p1, p2, w, h, x1, y1, x2, y2)
+      local t = frame:CreateTexture(nil, "BORDER")
+      t:SetPoint(p1, x1, y1)
+      t:SetPoint(p2, x2, y2)
+      if w then t:SetWidth(w) end
+      if h then t:SetHeight(h) end
+      t:SetColorTexture(c[1], c[2], c[3], c[4])
+    end
+    local i = inset
+    line("TOPLEFT", "TOPRIGHT", nil, 1, i, -i, -i, -i)
+    line("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1, i, i, -i, i)
+    line("TOPLEFT", "BOTTOMLEFT", 1, nil, i, -i, i, i)
+    line("TOPRIGHT", "BOTTOMRIGHT", 1, nil, -i, -i, -i, i)
+    inset = inset + ring[1]
+  end
+  if not thin then
+    for _, corner in ipairs({ { "TOPLEFT", 1, -1 }, { "TOPRIGHT", -1, -1 }, { "BOTTOMLEFT", 1, 1 }, { "BOTTOMRIGHT", -1, 1 } }) do
+      local stud = frame:CreateTexture(nil, "ARTWORK")
+      stud:SetSize(7, 7)
+      stud:SetPoint(corner[1], corner[2], corner[3])
+      stud:SetColorTexture(0.96, 0.8, 0.36, 1)
+      local pit = frame:CreateTexture(nil, "OVERLAY")
+      pit:SetSize(3, 3)
+      pit:SetPoint("CENTER", stud, "CENTER")
+      pit:SetColorTexture(0.45, 0.32, 0.08, 1)
+    end
+  end
+end
+
+-- Keeps a window under the world map: the map's own layer (it differs between clients) decides, ours is the one below.
+local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" }
+local hooked
+local below = {}   -- the windows kept under the map
+
+function W.BelowWorldMap(frame)
+  local map = _G.WorldMapFrame
+  local strata = "MEDIUM"
+  if map and map.GetFrameStrata then
+    local ms = map:GetFrameStrata()
+    for i, name in ipairs(STRATA) do
+      if name == ms then strata = STRATA[math.max(1, i - 1)] end
+    end
+  end
+  frame:SetFrameStrata(strata)
+  below[frame] = true
+  -- the map may be created later; follow it when it opens
+  if map and not hooked and map.HookScript then
+    hooked = true
+    map:HookScript("OnShow", function()
+      for f in pairs(below) do W.BelowWorldMap(f) end
+    end)
+  end
+end
 
 function W.Matches(text, filter)
   return filter == "" or text:lower():find(filter, 1, true) ~= nil
@@ -35,9 +106,9 @@ function W.Panel(parent, width, height, alpha, edgeSize, hidden)
   p:SetSize(width, height)
   local backdrop = {}
   for k, v in pairs(BACKDROP) do backdrop[k] = v end
-  backdrop.edgeSize = edgeSize or 12
   p:SetBackdrop(backdrop)
-  p:SetBackdropColor(0, 0, 0, alpha or 0.7)
+  p:SetBackdropColor(0.02, 0.03, 0.05, alpha or 0.7)
+  W.GoldFrame(p, true)
   if hidden then p:Hide() end
   return p
 end
@@ -132,13 +203,9 @@ function W.IconButton(parent, icon, size, x, y, onClick, tooltip, point)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(size, size)
   b:SetPoint(point or "TOPLEFT", x, y)
-  b.plate = b:CreateTexture(nil, "BACKGROUND")
-  b.plate:SetAllPoints()
-  b.plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 1)
-  b.border = addBorder(b, EDGE)
+  -- the icons carry their own plate and frame, so the picture fills the whole button
   b.icon = b:CreateTexture(nil, "ARTWORK")
-  b.icon:SetPoint("TOPLEFT", 2, -2)
-  b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+  b.icon:SetAllPoints()
   function b:SetIcon(name) self.icon:SetTexture(name:find("^Interface") and name or (W.ICON_PATH .. name .. ".tga")) end
   b:SetIcon(icon)
   b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
@@ -151,8 +218,6 @@ function W.IconButton(parent, icon, size, x, y, onClick, tooltip, point)
     setEnabled(self, enabled)
     if self.icon.SetDesaturated then self.icon:SetDesaturated(not enabled) end
     self.icon:SetAlpha(enabled and 1 or 0.45)
-    local e = enabled and EDGE or EDGE_DIM
-    self.border:SetColor(e[1], e[2], e[3])
   end
   return b
 end
@@ -205,58 +270,6 @@ end
 function W.CloseButton(parent, x, y, size, onClick, tooltip)
   return W.IconButton(parent, "Close", size or 24, x or -6, y or -6,
     onClick or function() parent:Hide() end, tooltip or "Close", "TOPRIGHT")
-end
-
--- A page tab for the header. The active tab grows `rise` pixels upwards (its bottom edge stays on the line under the
--- header, so it never crosses a separator), takes the page colour and a gold top edge; inactive tabs are darker.
--- tab:SetActive(true/false).
-function W.Tab(parent, text, x, y, width, height, onClick, pageColor, accent, rise, icon)
-  local b = CreateFrame("Button", nil, parent)
-  b:SetSize(width, height)
-  b:SetPoint("TOPLEFT", x, y)
-  b.bg = b:CreateTexture(nil, "BACKGROUND")
-  b.bg:SetAllPoints()
-  b.accent = b:CreateTexture(nil, "BORDER")
-  b.accent:SetPoint("TOPLEFT")
-  b.accent:SetPoint("TOPRIGHT")
-  b.accent:SetHeight(2)
-  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
-  local hl = b:GetHighlightTexture()
-  if hl then hl:SetAlpha(0.07) end
-  b.label = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  b.label:SetText(text)
-  if icon then
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetSize(height - 2, height - 2)
-    b.icon:SetTexture(W.ICON_PATH .. icon .. ".tga")
-    b.icon:SetPoint("LEFT", 8, -1)
-    b.label:SetPoint("LEFT", b.icon, "RIGHT", 5, 0)
-  else
-    b.label:SetPoint("CENTER", 0, -1)
-  end
-  b:SetScript("OnClick", onClick)
-  function b:SetActive(active)
-    self.active = active
-    if active then
-      self.bg:SetColorTexture(pageColor[1], pageColor[2], pageColor[3], 1)
-      self.accent:SetColorTexture(accent[1], accent[2], accent[3], 1)
-      self.label:SetTextColor(1, 0.82, 0)
-      if self.icon then self.icon:SetDesaturated(false) self.icon:SetAlpha(1) end
-      self:SetHeight(height + (rise or 0))
-      self:ClearAllPoints()
-      self:SetPoint("TOPLEFT", x, y + (rise or 0))
-    else
-      self.bg:SetColorTexture(0.03, 0.031, 0.04, 1)
-      self.accent:SetColorTexture(0.25, 0.21, 0.12, 1)
-      self.label:SetTextColor(0.62, 0.58, 0.5)
-      if self.icon then self.icon:SetDesaturated(true) self.icon:SetAlpha(0.7) end
-      self:SetHeight(height)
-      self:ClearAllPoints()
-      self:SetPoint("TOPLEFT", x, y)
-    end
-  end
-  b:SetActive(false)
-  return b
 end
 
 -- A drop-down list of choices: a button showing the current choice that opens a small list. options is

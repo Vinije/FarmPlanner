@@ -306,7 +306,24 @@ function Data.GetNpcName(npc)
   return sm and sm.name or ("NPC " .. tostring(npc))
 end
 
+-- Evidence shipped with the addon (Data\Evidence.lua): kills and drops recorded by players, added to your own.
+local evidenceCache = {}
+local function shipped(npc)
+  local c = evidenceCache[npc]
+  if c then return c end
+  c = { kills = 0, hits = {} }
+  local raw = FP.Evidence and FP.Evidence[npc]
+  if raw then
+    local k, items = raw:match("^(%d+)|(.*)$")
+    c.kills = tonumber(k) or 0
+    for item, h in (items or ""):gmatch("(%d+)%.(%d+)") do c.hits[tonumber(item)] = tonumber(h) end
+  end
+  evidenceCache[npc] = c
+  return c
+end
+
 function Data.NpcDrops(npc, itemId)
+  if shipped(npc).hits[itemId] then return true end
   local S = seed()
   if S and S.GetNpcItems then
     local set = S.GetNpcItems(npc)
@@ -326,6 +343,9 @@ function Data.GetRate(npc, itemId)
     local obs = lookup(_G.LootTooltipRetailObservedLoot, npc)
     hits = obs and tonumber(lookup(obs, itemId)) or 0
   end
+  local ev = shipped(npc)
+  kills = kills + ev.kills
+  hits = hits + (ev.hits[itemId] or 0)
   if hits > kills then hits = kills end
   -- Starting guess before our own kills: the database chance if it lists this mob for the item,
   -- else a very low one. A mob that only shows up in a loose reference list is no real source.

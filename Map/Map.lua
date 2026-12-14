@@ -9,6 +9,12 @@ local POLL_INTERVAL = 0.25
 local state = { mapId = nil, areas = {}, selected = 1 }
 local overlay
 local waypointUid
+local ownPin   -- the map pin this addon set itself: { m, x, y }
+
+-- True when the pin at map m, x, y is the one this addon set (so it is not taken for a pin the player placed).
+function Map.IsOwnPin(m, x, y)
+  return ownPin ~= nil and ownPin.m == m and math.abs(ownPin.x - x) < 0.002 and math.abs(ownPin.y - y) < 0.002
+end
 
 local function ensureWorldMap()
   if not _G.WorldMapFrame and _G.UIParentLoadAddOn then
@@ -42,6 +48,9 @@ local function acquireOverlay()
   overlay.child = child
   overlay.regions = {}
   overlay:SetAllPoints(child)
+  -- always above the map: its pins and detail frames use their own layers and levels, which differ between clients
+  overlay:SetFrameStrata("FULLSCREEN_DIALOG")
+  overlay:SetFrameLevel(10)
   overlay:EnableMouse(false)
   return overlay
 end
@@ -73,8 +82,8 @@ function Map.DrawRoute(host, area, W, H, visible)
   if not host.routeFrame then
     local rf = CreateFrame("Frame", nil, host)
     rf:SetAllPoints(host)
-    rf:SetFrameStrata("FULLSCREEN_DIALOG")
     rf:SetFrameLevel(host:GetFrameLevel() + 20)
+    if host == overlay then rf:SetFrameStrata("FULLSCREEN_DIALOG") end
     rf:EnableMouse(false)
     host.routeFrame, host.lines = rf, {}
     host.routeStart = rf:CreateTexture(nil, "OVERLAY")
@@ -82,7 +91,7 @@ function Map.DrawRoute(host, area, W, H, visible)
     host.routeStart:SetSize(10, 10)
     host.routeStart:SetVertexColor(0.2, 1, 0.2, 1)
   end
-  local route = visible and area and area.route
+  local route = visible and area and (area.walk or area.route)
   local n = route and #route > 1 and #route or 0
   for i = 1, math.max(n, #host.lines) do
     local ln = host.lines[i]
@@ -136,6 +145,46 @@ local function layout()
   end
 end
 
+-- Ctrl + Shift + left click anywhere on the world map navigates to that point. The map is created on demand, so the
+-- hook is put on it as soon as it exists. A small hint on the map tells the player.
+local clickHooked
+local function hookClicks()
+  local wm = _G.WorldMapFrame
+  local sc = wm and wm.ScrollContainer
+  if not (sc and sc.HookScript and sc.GetNormalizedCursorPosition) then return false end
+  local hintFrame = CreateFrame("Frame", nil, sc)
+  hintFrame:SetFrameLevel(sc:GetFrameLevel() + 300)
+  hintFrame:SetSize(330, 20)
+  hintFrame:SetPoint("BOTTOMLEFT", sc, "BOTTOMLEFT", 8, 8)
+  hintFrame:EnableMouse(false)
+  hintFrame.bg = hintFrame:CreateTexture(nil, "BACKGROUND")
+  hintFrame.bg:SetAllPoints()
+  hintFrame.bg:SetColorTexture(0, 0, 0, 0.55)
+  hintFrame.text = hintFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  hintFrame.text:SetPoint("CENTER")
+  hintFrame.text:SetText("|cffffd100Ctrl + Shift + click|r: navigate here  (Farm & Travel Advisor)")
+  sc:HookScript("OnMouseUp", function(self, button)
+    if button ~= "LeftButton" or not (IsShiftKeyDown() and IsControlKeyDown()) then return end
+    local x, y = self:GetNormalizedCursorPosition()
+    local m = wm.GetMapID and wm:GetMapID()
+    if not (m and type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1) then return end
+    FP.Nav.StartPoint(m, x, y)
+  end)
+  return true
+end
+
+local hookWatch = CreateFrame("Frame")
+local hookAcc = 0
+hookWatch:SetScript("OnUpdate", function(self, dt)
+  hookAcc = hookAcc + dt
+  if hookAcc < 1 then return end
+  hookAcc = 0
+  if hookClicks() then
+    clickHooked = true
+    self:SetScript("OnUpdate", nil)
+  end
+end)
+
 local driver = CreateFrame("Frame")
 local elapsed = 0
 driver:SetScript("OnUpdate", function(_, dt)
@@ -143,13 +192,38 @@ driver:SetScript("OnUpdate", function(_, dt)
   elapsed = elapsed + dt
   if elapsed < POLL_INTERVAL then return end
   elapsed = 0
-  layout()
+  local ok, err = pcall(layout)
+  if not ok and not Map.failed then
+    Map.failed = true
+    DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "world map overlay error: " .. tostring(err))
+  end
 end)
 
 -- Marks the areas on the world map (visible whenever that zone's map is displayed).
+local function refineSelected()
+  local a = state.areas[state.selected]
+  if a and FP.WalkLoops then
+    FP.WalkLoops.Refine(a, function()
+      layout()
+      if FP.UI and FP.UI.RefreshPreview then FP.UI.RefreshPreview() end
+    end)
+  end
+end
+
 function Map.SetAreas(mapId, areas, selected)
   state.mapId, state.areas, state.selected = mapId, areas or {}, selected or 1
-  layout()
+  pcall(layout)
+  pcall(refineSelected)
+end
+
+-- /farm map: what the world map overlay holds.
+function Map.Status()
+  local shown = 0
+  for _, r in ipairs(overlay and overlay.regions or {}) do if r:IsShown() then shown = shown + 1 end end
+  local parts = { string.format("world map overlay: %d area(s) pushed, %d drawn now", #state.areas, shown) }
+  parts[#parts + 1] = overlay and string.format("overlay level %s, strata %s", tostring(overlay:GetFrameLevel()), tostring(overlay:GetFrameStrata()))
+    or "overlay not created yet (open the world map once)"
+  return parts
 end
 
 -- The selected area (its route is what the minimap shows), or nil.
@@ -163,7 +237,8 @@ end
 
 function Map.Select(index)
   state.selected = index
-  layout()
+  pcall(layout)
+  pcall(refineSelected)
 end
 
 function Map.OpenZone(mapId)
@@ -171,7 +246,8 @@ function Map.OpenZone(mapId)
   if not wm then return end
   if not wm:IsShown() then pcall(_G.ToggleWorldMap) end
   if wm.SetMapID then pcall(wm.SetMapID, wm, mapId) end
-  layout()
+  local ok, err = pcall(layout)
+  if not ok then DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "world map overlay error: " .. tostring(err)) end
 end
 
 function Map.ClearWaypoint()
@@ -179,22 +255,24 @@ function Map.ClearWaypoint()
     pcall(_G.TomTom.RemoveWaypoint, _G.TomTom, waypointUid)
   end
   waypointUid = nil
+  ownPin = nil
   if _G.C_Map and _G.C_Map.ClearUserWaypoint then pcall(_G.C_Map.ClearUserWaypoint) end
 end
 
 function Map.Clear()
   Map.ClearWaypoint()
+  if FP.Nav then FP.Nav.Cancel() end
   state.mapId, state.areas = nil, {}
   layout()
 end
 
 -- Sets a waypoint (TomTom arrow if available, the built-in map pin otherwise).
 -- Returns the name of the navigation method used, or nil when none worked.
-function Map.Navigate(area, title)
+function Map.Navigate(area, title, pinOnly)
   Map.ClearWaypoint()
 
   local tomtom = _G.TomTom
-  if tomtom and tomtom.AddWaypoint then
+  if tomtom and tomtom.AddWaypoint and not pinOnly then
     local ok, uid = pcall(tomtom.AddWaypoint, tomtom, area.mapId, area.tx, area.ty, {
       title = title, persistent = false, minimap = true, world = true, crazy = true,
       from = "FarmPlanner", silent = true,
@@ -207,6 +285,7 @@ function Map.Navigate(area, title)
 
   local cm, point = _G.C_Map, _G.UiMapPoint
   if cm and cm.SetUserWaypoint and point and point.CreateFromCoordinates then
+    ownPin = { m = area.mapId, x = area.tx, y = area.ty }
     local ok = pcall(function()
       cm.SetUserWaypoint(point.CreateFromCoordinates(area.mapId, area.tx, area.ty))
       if _G.C_SuperTrack and _G.C_SuperTrack.SetSuperTrackedUserWaypoint then

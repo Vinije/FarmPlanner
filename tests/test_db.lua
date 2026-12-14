@@ -8,7 +8,7 @@ test("a fresh profile gets every table and the current version", function()
   _G.FarmPlannerDB = nil
   DB.Reset()
   local d = DB.Get()
-  eq(d.dbVersion, 2)
+  eq(d.dbVersion, 3)
   for _, name in ipairs({ "sessions", "favorites", "recent", "filter", "taxi", "route", "travel", "npc" }) do
     eq(type(d[name]), "table", name)
   end
@@ -20,7 +20,7 @@ test("existing data is kept", function()
   local d = DB.Get()
   eq(#d.sessions, 1)
   eq(d.lastItem, 42)
-  eq(d.dbVersion, 2)
+  eq(d.dbVersion, 3)
 end)
 
 test("a section gets defaults only for missing keys", function()
@@ -34,14 +34,14 @@ end)
 test("old data from before versioning is upgraded in place", function()
   _G.FarmPlannerDB = { sessions = {} }   -- no dbVersion: what every profile looked like before DB.lua
   DB.Reset()
-  eq(DB.Get().dbVersion, 2)
+  eq(DB.Get().dbVersion, 3)
 end)
 
 test("the removed shopping list is deleted from old profiles", function()
   _G.FarmPlannerDB = { dbVersion = 1, needs = { 4306 } }
   DB.Reset()
   eq(DB.Get().needs, nil)
-  eq(DB.Get().dbVersion, 2)
+  eq(DB.Get().dbVersion, 3)
 end)
 
 test("distances show in yards or meters as chosen", function()
@@ -52,5 +52,19 @@ test("distances show in yards or meters as chosen", function()
   eq(FP.Units.Distance(2000), "1.8 km")
   FP.Units.SetMetric(false)
 end)
+test("the removed journey panel data is deleted from old profiles", function()
+  _G.FarmPlannerDB = { dbVersion = 2, taxi = { a = 1 }, travel = { speed = 2 }, journeyHud = { x = 1 }, journeyMode = "step",
+    route = { pathMinimap = true, dots = true }, nav = { guidance = true, mode = 2 } }
+  DB.Reset()
+  local d = DB.Get()
+  eq(d.journeyHud, nil); eq(d.journeyMode, nil)
+  eq(d.taxi.a, 1, "learned flight points are kept")
+  eq(d.travel.speed, 2, "travel settings are kept")
+  eq(d.route.pathMinimap, nil)
+  eq(d.route.dots, true, "other route settings are kept")
+  eq(d.nav.guidance, nil)
+  eq(d.nav.mode, 2)
+end)
+
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

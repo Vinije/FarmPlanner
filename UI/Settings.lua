@@ -45,11 +45,11 @@ local function newCategory(parent, name, store, apply)
     h:SetText(text)
   end
 
-  function c:note(text)
+  function c:note(text, height)
     local n = self.frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     n:SetWidth(COL_W)
     n:SetJustifyH("LEFT")
-    place(n, 30)
+    place(n, height or 30)
     n:SetText(text)
   end
 
@@ -94,6 +94,20 @@ local function newCategory(parent, name, store, apply)
     self.refreshers[#self.refreshers + 1] = function() sl:Refresh() end
   end
 
+  -- a drop-down with a label above it; options is { { text = "..." }, ... }, get() the chosen index, set(index) stores it
+  function c:dropdown(label, options, get, set, tooltip)
+    local h = self.frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    place(h, 16)
+    h:SetText(label)
+    local d = FP.Widgets.Dropdown(self.frame, self.col * (COL_W + 24), self.y, COL_W - 10, options, function(i)
+      set(i)
+      c.apply()
+    end, tooltip)
+    self.y = self.y - 30
+    self.refreshers[#self.refreshers + 1] = function() d:SetSelected(get()) end
+    return d
+  end
+
   -- a plain button; the page is refreshed afterwards
   function c:button(text, onClick, tooltip)
     local b = FP.Widgets.NewButton(self.frame)
@@ -114,20 +128,13 @@ local function routeCheck(c, text, key, tooltip)
   c:check(text, function() return route()[key] end, function(v) route()[key] = v end, tooltip)
 end
 
-local function journey() return FP.Journey.Settings() end
-
-local function journeyCheck(c, text, key, tooltip)
-  c:check(text, function() return journey()[key] end, function(v) journey()[key] = v end, tooltip)
-end
-
 function S.Create(parent)
   local R = FP.RouteView
   local p = CreateFrame("Frame", nil, parent, "BackdropTemplate")
   p:SetPoint("TOPLEFT", 8, -(FP.Layout.HEADER_H + 2))
   p:SetPoint("BOTTOMRIGHT", -8, 8)
   p:SetFrameLevel(parent:GetFrameLevel() + 50)
-  p:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background" })
-  p:SetBackdropColor(FP.Layout.PAGE_BG[1], FP.Layout.PAGE_BG[2], FP.Layout.PAGE_BG[3], 1)
+  -- no background of its own: the window's shows, and the farm tab is hidden while this page is open
   p:EnableMouse(true)
   p:Hide()
 
@@ -153,6 +160,8 @@ function S.Create(parent)
   c:heading("Minimap")
   routeCheck(c, "Show the route on the minimap", "minimap",
     "Draws the walking loop of the selected area on your minimap. Select an area and press Navigate or Show on map first.")
+  routeCheck(c, "Walk the loops over real terrain", "walkLoops", "Orders the stops of a farm area by real walking cost and draws the loop along the walkable path, not straight lines. Needs the Shortest Path Forever addon.")
+  c:note(FP.Nav.Installed() and "Shortest Path Forever found." or "Install Shortest Path Forever to enable the real-terrain loops.")
   routeCheck(c, "Mark the stops with dots", "dots", "A dot on every stop that is inside the minimap; the first stop is green.")
   c:cycle("Minimap shape", "shape", R.SHAPES, function(i) return R.SHAPES[i] end,
     "Round or square, so the route is cut off at the edge of your minimap. Pick the one your minimap uses.")
@@ -180,31 +189,6 @@ function S.Create(parent)
     "By type: drops yellow, gathering purple, vendors blue. Single colour: every area uses the route colour (Route category). The selected area is always green.")
   c:note("The selected area is always green.")
 
-  -- ----- Journey -------------------------------------------------------------------------------------
-  c = newCategory(p, "Journey", journey, function() FP.JourneyHud.Apply() end)
-  cats[#cats + 1] = c
-  c:heading("On screen")
-  journeyCheck(c, "Show the journey on screen", "enabled", "The panel with the current step, the distance and direction to it, and the buttons. Off: you only get chat messages and the map waypoint.")
-  c:cycle("View", "view", { 1, 2 }, function(i) return i == 1 and "one step at a time" or "all steps as a list" end,
-    "One step at a time shows only the current step in large text; the list shows every step with the current one highlighted. Click a listed step to jump to it.")
-  journeyCheck(c, "Show a hint for each step", "hint", "A line of help such as \"Board the boat at the dock\".")
-  journeyCheck(c, "Show the next step", "preview", "A small line with what comes after the current step.")
-  c:heading("Following")
-  journeyCheck(c, "Set the map waypoint for each step", "waypoint",
-    "Marks each step on your map and as the game's navigation point (the TomTom arrow too, if it is installed). Off: only the panel guides you.")
-  journeyCheck(c, "Move on automatically when I arrive", "autoAdvance",
-    "Off: use the Next button yourself. The farming session then starts when you press the last step's button.")
-  c:column()
-  c:heading("Position and size")
-  c:slider("Horizontal position", "x", -960, 960, 10, function(v) return string.format("%d px", v) end,
-    "Pixels right (positive) or left (negative) of the screen centre. You can also drag the panel.")
-  c:slider("Distance from the top", "top", 0, 900, 10, function(v) return string.format("%d px", v) end,
-    "How far below the top of the screen the panel sits.")
-  c:slider("Size", "scale", 0.6, 1.6, 0.1, function(v) return string.format("%d%%", v * 100) end, "Size of the whole panel.")
-  c:slider("Opacity", "alpha", 0.3, 1, 0.1, function(v) return string.format("%d%%", v * 100) end, "How see-through the panel is.")
-  journeyCheck(c, "Lock the position", "lock", "Stops the panel from being dragged by accident.")
-  c:button("Reset position and size", function() FP.JourneyHud.ResetPosition() end, "Back to the top centre at normal size.")
-
   -- ----- General -------------------------------------------------------------------------------------
   c = category("General")
   c:heading("Units")
@@ -212,13 +196,25 @@ function S.Create(parent)
     function(v)
       FP.Units.SetMetric(v)
       if FP.UI.frame then FP.UI.RenderDetails() end
-      if FP.JourneyHud.RefreshInfo then FP.JourneyHud.RefreshInfo() end
     end,
-    "The game works in yards. Turn this on to see meters (1 yard = 0.9144 m) in results, the Travel tab and the journey panel.")
+    "The game works in yards. Turn this on to see meters (1 yard = 0.9144 m) in the results.")
   c:heading("Session window")
   c:cycle("Show the session window", "hudMode", FP.Session.HUD_MODES, function(i) return FP.Session.HUD_MODES[i] end,
     "When a session starts: shown when you navigate or start one (close it any time). Always: also shown at login. Never: only /farm hud opens it.",
     function() return FP.DB.Get() end)
+  c:heading("Navigation")
+  local function status(name, installed) return installed and name or (name .. " (not installed)") end
+  c:dropdown("Navigation addon", {
+    { text = "Automatic" },
+    { text = status("Shortest Path Forever", FP.Nav.Installed() ~= nil) },
+    { text = status("TomTom", _G.TomTom ~= nil) },
+    { text = "Map pin" },
+  }, function() return FP.Nav.Settings().mode end, function(i) FP.Nav.Settings().mode = i end,
+    "Who guides you when you press Navigate. Automatic: Shortest Path Forever when it is installed (real terrain, its own tracker and arrow), else TomTom, else the game's map pin. Pick one to use it whenever it is installed.")
+  c:check("Navigate to every map pin I place", function() return FP.Nav.Settings().autoPin end,
+    function(v) FP.Nav.Settings().autoPin = v end,
+    "When on, placing a pin on the world map (Ctrl + click, or the game's own pin) starts navigating to it with the addon chosen above. The session window opens with the way.")
+  c:note("Without a pathfinding addon this addon only suggests steps (shown in the Details of the farm window) from straight lines between known points, not walkable paths. For precise navigation install Shortest Path Forever or a similar addon and select it here.", 64)
   c:heading("Tooltips")
   c:check("Show a \"farm here\" line on item tooltips", function() return not FP.DB.Get().noTooltip end,
     function(v) FP.DB.Get().noTooltip = (not v) or nil end,

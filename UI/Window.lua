@@ -1,7 +1,7 @@
 local ADDON, FP = ...
 
--- The main window ("Advisor"): the frame, the Farm / Travel / Settings tabs and the public functions other
--- files call (UI.Toggle, UI.ShowItem, UI.ShowSession, UI.ShowTravel, UI.ShowSettings). The farm widgets live
+-- The main window ("Advisor"): the frame, the farm page and the Settings page, and the public functions other
+-- files call (UI.Toggle, UI.ShowItem, UI.ShowSession, UI.ShowSettings). The farm widgets live
 -- in UI\Search, UI\Filters, UI\Results and UI\Preview; the shared state is in UI\State.
 local UI, L, W = FP.UI, FP.Layout, FP.Widgets
 local Data, Planner, Jobs = FP.Data, FP.Planner, FP.Jobs
@@ -13,6 +13,47 @@ local function header(f, text, x)
   local h = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   h:SetPoint("TOPLEFT", x, L.HEADER_Y)
   h:SetText(text)
+end
+
+-- The farm tab has no page of its own: its widgets are children and regions of the window. Everything the farm builders
+-- create is collected here, so that another tab can hide it and the farm tab can bring it back as it was.
+local farmWidgets, wasShown, farmShown = {}, {}, true
+
+local function snapshot(f)
+  local set = {}
+  for _, c in ipairs({ f:GetChildren() }) do set[c] = true end
+  for _, r in ipairs({ f:GetRegions() }) do set[r] = true end
+  return set
+end
+
+local function collectFarm(f, build)
+  local before = snapshot(f)
+  build()
+  for obj in pairs(snapshot(f)) do
+    if not before[obj] then farmWidgets[#farmWidgets + 1] = obj end
+  end
+end
+
+local function setFarmShown(show)
+  if show == farmShown then return end
+  farmShown = show
+  if show then
+    for _, o in ipairs(farmWidgets) do
+      if wasShown[o] then o:Show() end
+    end
+    UI.RenderDetails()
+  else
+    for _, o in ipairs(farmWidgets) do
+      wasShown[o] = o:IsShown()
+      o:Hide()
+    end
+  end
+end
+
+-- Called after the farm logic redraws: nothing of the farm tab may show while another tab is open.
+function UI.KeepFarmHidden()
+  if farmShown then return end
+  for _, o in ipairs(farmWidgets) do o:Hide() end
 end
 
 -- A spinner and what is being worked on, while any background job runs.
@@ -37,32 +78,14 @@ local function buildBusyIndicator(f)
   end)
 end
 
--- The Farm / Travel switch (and the Settings page). The other pages are panels that cover the farm widgets.
-local function buildTabs(f)
-  f.travel = FP.TravelUI.Create(f, {
-    destination = UI.SelectedDestination,
-    -- the zone chosen on the Farm tab (nil for "Anywhere"), for the Travel map when there is no destination yet
-    zone = function()
-      local z = UI.state.zone
-      return z and z.id ~= 0 and z.id or nil
-    end,
-  })
+-- The Settings page is a panel that covers the farm widgets; opening it hides them.
+local function buildPages(f)
   f.settings = FP.Settings.Create(f)
-  local function tab(text, x, which, icon)
-    local b = W.Tab(f, text, x, -(L.HEADER_H - L.TAB_H), L.TAB_W, L.TAB_H, function() f.selectTab(which) end, L.PAGE_BG, UI.ACCENT, L.TAB_RISE, icon)
-    b:SetFrameLevel(f:GetFrameLevel() + 90)
-    return b
-  end
-  f.farmTab = tab("Farm", L.TABS_X, "farm", "Farm")
-  f.travelTab = tab("Travel", L.TABS_X + L.TAB_STEP, "travel", "Travel")
   f.selectTab = function(which)
-    f.travel:SetShown(which == "travel")
+    setFarmShown(which == "farm")
     f.settings:SetShown(which == "settings")
-    f.farmTab:SetActive(which == "farm")
-    f.travelTab:SetActive(which == "travel")
     UI.HideDropdown()
   end
-  f.farmTab:SetActive(true)
 end
 
 -- History, settings and close: three equal icon buttons in a row at the top-right, centred on the header strip.
@@ -74,7 +97,7 @@ local function buildCornerButtons(f)
   local close = W.CloseButton(f, -L.CORNER_MARGIN, y, size)
   local gear = W.IconButton(f, "Settings", size, -(L.CORNER_MARGIN + size + gap), y, function()
     if f.settings:IsShown() then f.selectTab("farm") else f.selectTab("settings") end
-  end, "Settings: journey, route display on the minimap, map areas and general options.", "TOPRIGHT")
+  end, "Settings: route display on the minimap, map areas, navigation and general options.", "TOPRIGHT")
   local history = W.IconButton(f, "History", size, -(L.CORNER_MARGIN + 2 * (size + gap)), y, function() FP.History.Toggle() end,
     "Session history: your saved farming sessions with time, drops, xp and gold, and the rate per hour. Also /farm history.", "TOPRIGHT")
   for _, b in ipairs({ close, gear, history }) do b:SetFrameLevel(level) end
@@ -82,6 +105,7 @@ end
 
 -- What happens when the window opens: refresh the caches now and then, restore the last zone and item.
 local function onShow(f)
+  W.BelowWorldMap(f)
   f.itemSearch:ClearFocus()
   f.zoneSearch:ClearFocus()
   UI.HideDropdown()
@@ -126,7 +150,7 @@ local function build()
   UI.frame = f
   f:SetSize(L.WIDTH, L.HEIGHT)
   f:SetPoint("CENTER")
-  f:SetFrameStrata("FULLSCREEN_DIALOG")
+  W.BelowWorldMap(f)   -- the world map always opens on top of this window
   f:SetFrameLevel(200)
   f:SetToplevel(true)
   f:SetMovable(true)
@@ -134,29 +158,28 @@ local function build()
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", function(self) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  f:SetBackdrop({
-    bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-    edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-    tile = true, tileSize = 16, edgeSize = 16,
-    insets = { left = 4, right = 4, top = 4, bottom = 4 },
-  })
-  f:SetBackdropColor(L.PAGE_BG[1], L.PAGE_BG[2], L.PAGE_BG[3], 1)
-  f:SetBackdropBorderColor(0.45, 0.38, 0.2, 1)
+  -- one solid colour for the whole window; the Settings page uses exactly the same
+  local solid = f:CreateTexture(nil, "BACKGROUND")
+  solid:SetAllPoints()
+  solid:SetColorTexture(L.PAGE_BG[1], L.PAGE_BG[2], L.PAGE_BG[3], 0.9)
+  W.GoldFrame(f)
   f:Hide()
   table.insert(UISpecialFrames, "FarmPlannerFrame")
 
-  UI.BuildPreview(f)
+  collectFarm(f, function() UI.BuildPreview(f) end)
   UI.BuildHeader(f)
-  UI.BuildSections(f)
+  collectFarm(f, function() UI.BuildSections(f) end)
 
   buildBusyIndicator(f)
-  buildTabs(f)
-  header(f, "Zone (optional)", 16)
-  header(f, "Item or reagent: search, then see where to go", L.ITEM_X + 4)
-  header(f, "Details", L.RIGHT)
-  UI.BuildSearch(f)
-  UI.BuildFilters(f)
-  UI.BuildResults(f)
+  buildPages(f)
+  collectFarm(f, function()
+    header(f, "Zone (optional)", 16)
+    header(f, "Item or reagent: search, then see where to go", L.ITEM_X + 4)
+    header(f, "Details", L.RIGHT)
+    UI.BuildSearch(f)
+    UI.BuildFilters(f)
+    UI.BuildResults(f)
+  end)
   buildCornerButtons(f)
 
   f:SetScript("OnHide", function()
@@ -202,14 +225,6 @@ function UI.Toggle()
   if UI.frame:IsShown() then UI.frame:Hide() else UI.frame:Show() end
 end
 
--- Stops the journey and the map markers; if the Travel tab is open it goes back to the Farm tab.
-function UI.StopJourney()
-  FP.Journey.Stop()
-  FP.Map.Clear()
-  local f = UI.frame
-  if f and f.travel and f.travel:IsShown() then f.selectTab("farm") end
-end
-
 -- Shows a saved session in the main view: its zone and item, and the area where it happened (first button).
 function UI.ShowSession(s)
   if not ensureFrame() then return end
@@ -245,11 +260,11 @@ function UI.ShowSession(s)
   end
 end
 
--- Shows the session and starts navigating to where it happened.
+-- Shows the session and navigates to where it happened.
 function UI.NavigateSession(s)
   if not s.area then return end
   UI.ShowSession(s)
-  UI.StartJourney()
+  UI.StartNavigation()
 end
 
 -- Opens the settings page.
@@ -257,14 +272,6 @@ function UI.ShowSettings()
   if not ensureFrame() then return end
   UI.frame:Show()
   UI.frame.selectTab("settings")
-end
-
--- Opens the Travel tab, optionally with a destination { name, m, x, y }.
-function UI.ShowTravel(dest)
-  if not ensureFrame() then return end
-  UI.frame:Show()
-  UI.frame.selectTab("travel")
-  if dest then UI.frame.travel:SetDestination(dest) end
 end
 
 -- Opens the window on one item, searching the whole world ("Anywhere").

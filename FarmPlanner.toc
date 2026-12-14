@@ -3,7 +3,7 @@
 ## Notes: Find the best place to get any item (farm area, herbs, ore, vendor), get guided there step by step, and track your farming sessions.
 ## Author: Vinitskej
 ## Version: @project-version@
-## OptionalDeps: LootInsight, TomTom, OneForAll, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
+## OptionalDeps: LootInsight, ShortestPathForever, TomTom, OneForAll, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
 ## SavedVariables: FarmPlannerDB
 ## IconTexture: Interface\AddOns\FarmPlanner\Media\Logo.tga
 ## X-Curse-Project-ID: 1866222
@@ -11,33 +11,36 @@
 embeds.xml
 
 # core services
-Meta.lua
-Jobs.lua
-Spinner.lua
-DB.lua
-Compat.lua
-Units.lua
+Core\Meta.lua
+Core\Jobs.lua
+Core\Spinner.lua
+Core\DB.lua
+Core\Compat.lua
+Core\Units.lua
 
 # data and game logic
 Data\MobLevels.lua
 Data\VendorData.lua
 Data\GatherData.lua
 Data\DropData.lua
+Data\Evidence.lua
 Data\ItemNames.lua
-Data.lua
-Vendors.lua
-Gather.lua
-Planner.lua
-Plan.lua
-TravelData.lua
-Travel.lua
-Journey.lua
+World\Data.lua
+World\Export.lua
+World\Vendors.lua
+World\Gather.lua
+Travel\TravelData.lua
+Travel\Travel.lua
+Farm\Planner.lua
+Farm\Plan.lua
 
 # world map, route display, sessions
-MapArt.lua
-Map.lua
-RouteView.lua
-Session.lua
+Map\MapArt.lua
+Map\Map.lua
+Map\Nav.lua
+Map\WalkLoops.lua
+Map\RouteView.lua
+Farm\Session.lua
 
 # user interface (UI\ pieces first, the window UI.lua last)
 UI\State.lua
@@ -50,10 +53,8 @@ UI\Preview.lua
 UI\Search.lua
 UI\Filters.lua
 UI\Results.lua
-UI\TravelUI.lua
-UI\JourneyHud.lua
 UI\Settings.lua
 UI\History.lua
-UI.lua
+UI\Window.lua
 
-Core.lua
+Core\Main.lua

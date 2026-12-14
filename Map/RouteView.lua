@@ -23,6 +23,7 @@ R.AREA_MODES = { "By type", "Single colour" }
 local DEFAULTS = {
   minimap = false, dots = true, world = false, preview = false, color = 2, width = 2, alpha = 3, shape = 1,
   areaFill = 3, areaEdge = true, areaLabels = true, areaMode = 1,
+  walkLoops = true,    -- order and draw an area's loop over real terrain (needs Shortest Path Forever)
   backdrop = false,    -- a dimmed map of the zone behind the whole window
 }
 
@@ -93,7 +94,7 @@ local function prepare(area)
   local sx, sy = unit(cx - ax, cy - ay)
   if not (ex and sx) then area.routeWorld = false return nil end
   local pts = {}
-  for i, p in ipairs(area.route) do
+  for i, p in ipairs(area.walk or area.route) do
     local c, wx, wy = V.WorldPos(area.mapId, p.x, p.y)
     if not c or c ~= c0 then area.routeWorld = false return nil end
     pts[i] = { wx = wx, wy = wy }
@@ -222,7 +223,7 @@ local function update()
     if ln and not shown then ln:Hide() end
   end
 
-  local dotCount = s.dots and n or 0
+  local dotCount = s.dots and (area.walk and 1 or n) or 0
   for i = 1, math.max(dotCount, #ov.dots) do
     local d = ov.dots[i]
     local shown = false
@@ -265,6 +266,30 @@ if driver then
 end
 
 -- Redraws everything that shows the route after a setting changed.
+-- /farm map: why the loop of the selected area is or is not drawn on the minimap and the world map.
+function R.Status()
+  local s = R.Settings()
+  local out = {}
+  local area = FP.Map and FP.Map.Selected and FP.Map.Selected()
+  out[#out + 1] = "minimap route: " .. tostring(s.minimap) .. ", world map route: " .. tostring(s.world)
+  if not area then
+    out[#out + 1] = "no area is selected (pick one in the Farm tab and press Show on map)"
+    return out
+  end
+  out[#out + 1] = string.format("selected area: kind %s, map %s, route stops %d, walked points %d", tostring(area.kind),
+    tostring(area.mapId), #(area.route or {}), #(area.walk or {}))
+  local pm, px, py = FP.Vendors.PlayerPosition()
+  out[#out + 1] = "your map: " .. tostring(pm) .. (pm == area.mapId and " (same as the area)" or " (the area is on another map)")
+  area.routeWorld = nil
+  local w = prepare(area)
+  out[#out + 1] = "world positions of the route: " .. (w and "ok" or "NOT available (the minimap line needs them)")
+  local wm = _G.WorldMapFrame
+  local shown = wm and wm.GetMapID and wm:GetMapID()
+  for _, line in ipairs(FP.Map.Status()) do out[#out + 1] = line end
+  out[#out + 1] = "world map shows map: " .. tostring(shown) .. (shown == area.mapId and "" or " (open the area's zone to see its route)")
+  return out
+end
+
 function R.Apply()
   update()
   if FP.Map and FP.Map.Refresh then FP.Map.Refresh() end
