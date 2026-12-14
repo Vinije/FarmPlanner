@@ -86,13 +86,72 @@ local function seed()
   return seedCache or nil
 end
 
+local staticIndex
+local function getStatic()
+  if staticIndex ~= nil then return staticIndex or nil end
+  if not (FP.SpawnData and FP.Vendors and FP.Vendors.DecodeSpots) then
+    staticIndex = false
+    return nil
+  end
+
+  local idx = {
+    npcNames = {},
+    npcSpots = {},   -- [npcId] = { [mapId] = { {x=, y=}, ... } }
+    zoneMobs = {},   -- [mapId] = { [npcId] = true }
+    npcItems = {},   -- [npcId] = { [itemId] = true }
+  }
+
+  for npc, raw in pairs(FP.SpawnData) do
+    local name, spots = raw:match("^([^|]*)|(.*)$")
+    idx.npcNames[npc] = name
+    local pins = FP.Vendors.DecodeSpots(spots or "")
+    if #pins > 0 then
+      local byMap = {}
+      for _, p in ipairs(pins) do
+        byMap[p.m] = byMap[p.m] or {}
+        byMap[p.m][#byMap[p.m] + 1] = { x = p.x, y = p.y }
+        idx.zoneMobs[p.m] = idx.zoneMobs[p.m] or {}
+        idx.zoneMobs[p.m][npc] = true
+      end
+      idx.npcSpots[npc] = byMap
+    end
+  end
+
+  if FP.DropData and FP.DropData.items then
+    for itemId, list in pairs(FP.DropData.items) do
+      for npcStr in list:gmatch("(%d+)~") do
+        local npc = tonumber(npcStr)
+        if npc and idx.npcSpots[npc] then
+          idx.npcItems[npc] = idx.npcItems[npc] or {}
+          idx.npcItems[npc][itemId] = true
+        end
+      end
+    end
+  end
+
+  if FP.Evidence then
+    for npc, raw in pairs(FP.Evidence) do
+      if idx.npcSpots[npc] then
+        local _, items = raw:match("^(%d+)|(.*)$")
+        for itemStr in (items or ""):gmatch("(%d+)%.%d+") do
+          idx.npcItems[npc] = idx.npcItems[npc] or {}
+          idx.npcItems[npc][tonumber(itemStr)] = true
+        end
+      end
+    end
+  end
+
+  staticIndex = idx
+  return idx
+end
+
 -- Builds the world data now (it takes a moment, so the login warm-up does it).
 function Data.Warm()
-  return seed() ~= nil
+  return seed() ~= nil or getStatic() ~= nil
 end
 
 function Data.IsAvailable()
-  return seed() ~= nil
+  return seed() ~= nil or getStatic() ~= nil
 end
 
 local spawnCache, itemCache, mobCache = {}, {}, {}
@@ -101,6 +160,7 @@ Data.cacheVersion = 0
 local allCache
 
 function Data.ResetCache()
+  seedCache, staticIndex = nil, nil
   spawnCache, itemCache, mobCache = {}, {}, {}
   Data.cacheVersion = Data.cacheVersion + 1
 end
@@ -257,11 +317,15 @@ end
 function Data.GetSpawns(mapId)
   if spawnCache[mapId] then return spawnCache[mapId] end
   local S = seed()
+  local ST = getStatic()
   local result = {}
-  if not S then return result end
+  if not S and not ST then return result end
 
   local npcs = {}
-  if S.zoneMobs and S.zoneMobs[mapId] then
+  if ST and ST.zoneMobs[mapId] then
+    for npc in pairs(ST.zoneMobs[mapId]) do npcs[npc] = true end
+  end
+  if S and S.zoneMobs and S.zoneMobs[mapId] then
     for npc in pairs(S.zoneMobs[mapId]) do npcs[npc] = true end
   end
   local own = _G.LootTooltipRetailSpawns
@@ -281,7 +345,12 @@ function Data.GetSpawns(mapId)
       pts[#pts + 1] = { x = x, y = y }
     end
 
-    local enc = S.spawnEncoded and S.spawnEncoded[npc]
+    local stPts = ST and ST.npcSpots[npc] and ST.npcSpots[npc][mapId]
+    if stPts then
+      for _, p in ipairs(stPts) do add(p.x, p.y) end
+    end
+
+    local enc = S and S.spawnEncoded and S.spawnEncoded[npc]
     local packed = enc and enc[mapId]
     if type(packed) == "string" then decodeReference(packed, add) end
 
@@ -303,7 +372,10 @@ function Data.GetNpcName(npc)
   if type(meta) == "table" and meta.name then return meta.name end
   local S = seed()
   local sm = S and S.npcMeta and S.npcMeta[npc]
-  return sm and sm.name or ("NPC " .. tostring(npc))
+  if sm and sm.name then return sm.name end
+  local ST = getStatic()
+  if ST and ST.npcNames[npc] then return ST.npcNames[npc] end
+  return "NPC " .. tostring(npc)
 end
 
 -- Evidence shipped with the addon (Data\Evidence.lua): kills and drops recorded by players, added to your own.
@@ -324,6 +396,8 @@ end
 
 function Data.NpcDrops(npc, itemId)
   if shipped(npc).hits[itemId] then return true end
+  local ST = getStatic()
+  if ST and ST.npcItems[npc] and ST.npcItems[npc][itemId] then return true end
   local S = seed()
   if S and S.GetNpcItems then
     local set = S.GetNpcItems(npc)
@@ -413,6 +487,10 @@ function Data.ItemColor(quality)
 end
 
 local function collectItems(set, npc)
+  local ST = getStatic()
+  if ST and ST.npcItems[npc] then
+    for id in pairs(ST.npcItems[npc]) do set[id] = true end
+  end
   local S = seed()
   if S and S.GetNpcItems then
     local items = S.GetNpcItems(npc)
@@ -535,16 +613,11 @@ end
 -- Overworld zones (and cities) that have spawn data.
 function Data.GetZones()
   local S = seed()
-  if not S then return {} end
+  local ST = getStatic()
+  if not S and not ST then return {} end
   local ids = {}
-  if S.zoneMobs then for mid in pairs(S.zoneMobs) do ids[mid] = true end end
-  if type(_G.LootTooltipRetailSpawns) == "table" then
-    for _, maps in pairs(_G.LootTooltipRetailSpawns) do
-      if type(maps) == "table" then
-        for mid in pairs(maps) do ids[tonumber(mid) or mid] = true end
-      end
-    end
-  end
+  if ST and ST.zoneMobs then for mid in pairs(ST.zoneMobs) do ids[mid] = true end end
+  if S and S.zoneMobs then for mid in pairs(S.zoneMobs) do ids[mid] = true end end
 
   local UIMapType = _G.Enum and _G.Enum.UIMapType
   local list = {}

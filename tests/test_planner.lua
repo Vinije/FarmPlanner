@@ -110,5 +110,33 @@ test("vendor stock is recorded: confirmed first, sold-out ranked last, nobody hi
   eq(rows[#rows].npc.id, a, "the vendor seen without it is last")
   FP.DB.Get().vendorStock = nil
 end)
+
+test("standalone static spawns work when LootInsight is not installed", function()
+  local savedUI, savedSpawns, savedSpawnData, savedDropData, savedNames =
+    _G.LootTooltipRetailUI, _G.LootTooltipRetailSpawns, FP.SpawnData, FP.DropData, FP.ItemNames
+
+  _G.LootTooltipRetailUI = nil
+  _G.LootTooltipRetailSpawns = nil
+  FP.SpawnData = { [888001] = "Static Test Wolf|" .. ZONE["Westfall"] .. ":H0H0HAH0HKH0H0HAHAHAHKHA" }
+  FP.DropData = { items = { [999888] = "888001~2500" }, world = {} }
+  FP.ItemNames = { [999888] = "1Static Test Pelt" }
+  Data.ResetCache()
+
+  ok(Data.IsAvailable(), "Data is available without LootInsight")
+  local spawns = Data.GetSpawns(ZONE["Westfall"])
+  ok(spawns[888001] and #spawns[888001] == 6, "static spawns decoded")
+  near(spawns[888001][1].x, 0.5, 0.002)
+  near(spawns[888001][1].y, 0.5, 0.002)
+  eq(Data.GetNpcName(888001), "Static Test Wolf")
+  ok(Data.NpcDrops(888001, 999888), "static drop list linked")
+
+  local res = Planner.Find(ZONE["Westfall"], 999888)
+  ok(#res.areas >= 1, "planner finds a drop area from static data alone")
+
+  _G.LootTooltipRetailUI, _G.LootTooltipRetailSpawns, FP.SpawnData, FP.DropData, FP.ItemNames =
+    savedUI, savedSpawns, savedSpawnData, savedDropData, savedNames
+  Data.ResetCache()
+end)
+
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

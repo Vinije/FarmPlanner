@@ -181,5 +181,33 @@ def main():
     print("gather items", len(g_nodes), "skin items", len(g_skin), "nodes", len(used_objs), "beasts", len(used_skin))
     print("items", len(items), "vendor npcs", len(used), "mob levels", len(npcs))
 
+    # Collect all NPCs referenced by drop sources (l<npcID>~<chance>)
+    drop_npcs = set()
+    for line in block(text, "sources"):
+        if ":" not in line:
+            continue
+        _, refs = line.split(":", 1)
+        for r in refs.split(","):
+            m = re.fullmatch(r"l(\d+)(?:~(\d*)b?)?", r)
+            if m:
+                drop_npcs.add(int(m.group(1)))
+
+    # Export static spawn coordinates and names for every drop NPC that has spots
+    sd = [
+        header,
+        "local _, FP = ...\n",
+        "-- [npcId] = \"name|map:xyxy;map:xyxy\" (same base64 per-mille format as VendorData)\n",
+        "FP.SpawnData = {\n",
+    ]
+    spawn_count = 0
+    for n in sorted(drop_npcs):
+        if n in npcs and npcs[n][4]:
+            name, _, _, _, spots = npcs[n]
+            sd.append("[%d]=%s,\n" % (n, q("|".join([name, spots]))))
+            spawn_count += 1
+    sd.append("}\n")
+    with open(os.path.join(ROOT, "Data", "SpawnData.lua"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("".join(sd))
+    print("spawn npcs", spawn_count)
 
 main()

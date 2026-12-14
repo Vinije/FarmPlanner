@@ -25,6 +25,7 @@ Data\GatherData.lua
 Data\DropData.lua
 Data\Evidence.lua
 Data\ItemNames.lua
+Data\SpawnData.lua
 World\Data.lua
 World\Export.lua
 World\Vendors.lua
