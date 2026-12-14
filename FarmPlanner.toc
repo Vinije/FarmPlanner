@@ -3,8 +3,8 @@
 ## Notes: Find the best place to get any item (farm area, herbs, ore, vendor), get guided there step by step, and track your farming sessions.
 ## Author: Vinitskej
 ## Version: @project-version@
-## OptionalDeps: ShortestPathForever, TomTom, OneForAll
-## RequiredDeps: LootInsight, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
+## OptionalDeps: ShortestPathForever, TomTom, OneForAll, LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
+## RequiredDeps: LootInsight
 ## SavedVariables: FarmPlannerDB
 ## IconTexture: Interface\AddOns\FarmPlanner\Media\Logo.tga
 ## X-Curse-Project-ID: 1866222

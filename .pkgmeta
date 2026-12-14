@@ -10,5 +10,9 @@ ignore:
   - .github
   - .gitignore
 
+required-dependencies:
+  - lootinsight-forever
+
 optional-dependencies:
   - shortest-path-forever
+  - tomtom
