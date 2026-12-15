@@ -61,7 +61,7 @@ function E.Run()
   local text, mobs, drops = E.Build()
   local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
   if not text or mobs == 0 then
-    say("nothing to export yet: LootInsight has no recorded kills.")
+    say("nothing to export yet: no recorded kills.")
     return
   end
   FP.DB.Get().export = { at = time and time() or 0, text = text, mobs = mobs, drops = drops }

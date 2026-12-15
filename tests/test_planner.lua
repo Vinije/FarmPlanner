@@ -138,5 +138,29 @@ test("standalone static spawns work when LootInsight is not installed", function
   Data.ResetCache()
 end)
 
+test("bundled auction prices and recipes feed price, craft cost and the shopping list", function()
+  local savedMarket, savedRecipes, savedList = FP.MarketData, FP.RecipeData, FP.DB and FP.DB.shoppingList
+  FP.MarketData = { eu = { p = { [9001] = 500, [9002] = 100, [9003] = 5 } } }
+  FP.RecipeData = { [9003] = "111|Alchemy|Test Potion|1|10|2|9001:2,9002:1" }
+
+  local p, src = FP.Plan.Price(9001)
+  eq(p, 500)
+  ok(src:find("auction house snapshot", 1, true), "labelled as the bundled snapshot")
+
+  local cost, recipe = FP.Plan.CraftCost(9003)
+  eq(cost, 550)  -- (2 * 500 + 100) copper for 2 potions = 550 each
+  eq(recipe.profession, "Alchemy")
+
+  FP.Plan.ClearNeeds()
+  local _, crafts = FP.Plan.AddRecipeNeeds(9003, 5)
+  eq(crafts, 3)
+  eq(FP.Plan.NeedTarget(9001), 6)
+  eq(FP.Plan.NeedTarget(9002), 3)
+  ok(FP.Plan.AddRecipeNeeds(424242, 1) == nil, "an item nothing crafts adds nothing")
+
+  FP.Plan.ClearNeeds()
+  FP.MarketData, FP.RecipeData = savedMarket, savedRecipes
+end)
+
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

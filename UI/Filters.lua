@@ -93,5 +93,5 @@ function UI.BuildFilters(f)
   end
   f.eliteCheck = check(x - 4, "Hide elites", "noElite", "Skip elite mobs.")
   f.unknownCheck = check(x + 110, "Hide unknown level", "skipUnknown",
-    "LootInsight only knows the level of mobs somebody has met. Tick this to skip mobs with unknown level.")
+    "The level of some mobs is unknown. Tick this to skip them.")
 end

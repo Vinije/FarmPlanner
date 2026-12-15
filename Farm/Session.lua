@@ -163,7 +163,6 @@ function S.CheckPitStop()
     or (lowBags and (slots == 0 and "Bags full" or string.format("%d bag slot%s left", slots, slots == 1 and "" or "s")))
     or string.format("Durability %d%%", math.floor(dur * 100 + 0.5))
 
-  -- Reuse the already-found vendor if we already triggered, otherwise look up the nearest one
   local v = (cur.pitStop and cur.pitStop.vendor) or nearestFriendlyVendor()
   if not v then return end
 
@@ -335,6 +334,14 @@ function S.OnLoot(msg)
   st.loot[id] = (st.loot[id] or 0) + count
   st.itemValue = st.itemValue + S.SellPrice(id) * count
   if id == cur.itemId then st.target = st.target + count end
+  local targetGoal = FP.Plan and FP.Plan.NeedTarget(id)
+  if targetGoal then
+    local owned = FP.Plan.OwnedCount(id)
+    if owned >= targetGoal and (owned - count) < targetGoal then
+      local name = (id == cur.itemId and cur.itemName) or FP.Data.GetItemInfo(id, true) or ("item " .. id)
+      S.Announce(string.format("Shopping list goal reached: %s (%d/%d)! Use /farm list to check remaining items.", name, owned, targetGoal))
+    end
+  end
 end
 
 function S.OnMoney(msg)
@@ -578,11 +585,7 @@ function S.RefreshHUD()
   end
   hud.primary:SetText(s.state == "paused" and "Resume" or "Pause")
   hud.stop:SetText("Stop")
-  if cur and cur.pitStop and cur.pitStop.phase == "ready" then
-    hud.pitstop:Show()
-  else
-    hud.pitstop:Hide()
-  end
+
   local ps = cur and cur.pitStop
   if ps then
     hud:SetHeight(196)
@@ -611,9 +614,14 @@ function S.RefreshHUD()
     hud.pitstop:Hide()
   end
 
+  local goal = s.itemId and FP.Plan and FP.Plan.NeedTarget(s.itemId)
+  local targetLine = goal
+    and string.format("%s: |cff40ff40%d / %d|r  (%.1f/h)", s.itemName or "Target", FP.Plan.OwnedCount(s.itemId), goal, s.targetPerHour)
+    or string.format("%s: |cff40ff40%d|r  (%.1f/h)", s.itemName or "Target", s.target, s.targetPerHour)
+
   local lines = {
     string.format("Time: |cffffffff%s|r%s", S.FormatTime(s.secs), s.state == "paused" and "  |cffff8040(paused)|r" or ""),
-    string.format("%s: |cff40ff40%d|r  (%.1f/h)", s.itemName or "Target", s.target, s.targetPerHour),
+    targetLine,
     string.format("Items looted: |cffffffff%d|r", s.items),
     string.format("XP: |cffffffff%d|r  (%d/h)", s.xp, s.xpPerHour),
     string.format("Gold: %s  (%s/h)", S.FormatMoney(s.gold), S.FormatMoney(s.goldPerHour)),

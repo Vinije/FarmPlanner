@@ -162,6 +162,7 @@ test("the farm widgets are hidden while another tab is open and come back as the
   ok(box:IsShown(), "back on the farm tab")
   ok(UI.frame.areaButtons[1]:IsShown(), "the results are back, redrawn")
 end)
+
 test("the details show a short way line, the full steps while navigating, and the red cross goes back", function()
   _G.ShortestPathForever = nil
   FP.Session.Stop(true)
@@ -192,6 +193,82 @@ test("the details show a short way line, the full steps while navigating, and th
   FP.Session.Stop(true)
   _G.ShortestPathForever = nil
   UI.RenderDetails()
+end)
+
+test("shopping list slash commands update HUD quota and announce when goal is reached", function()
+  FP.Plan.ClearNeeds()
+  FP.Session.Stop(true)
+  local savedCount = _G.GetItemCount
+  local owned = 18
+  _G.GetItemCount = function(id) return id == 4306 and owned or 0 end
+
+  SlashCmdList.FARMPLANNER("need 20 Silk Cloth")
+  eq(FP.Plan.NeedTarget(4306), 20)
+  SlashCmdList.FARMPLANNER("list")
+
+  UI.SelectZone(zoneRecord("Arathi Highlands"))
+  UI.SelectItem({ id = 4306, name = "Silk Cloth" })
+  UI.StartSessionHere()
+  FP.Session.ShowHUD(true)
+  FP.Session.RefreshHUD()
+  contains(FarmPlannerHUD.text:GetText(), "18 / 20", "HUD shows owned/target quota")
+
+  -- Looting the final 2 Silk Cloth reaches 20/20 and announces completion
+  owned = 20
+  FP.Session.OnLoot("You receive loot: |cffffffff|Hitem:4306::::::::34:::::|h[Silk Cloth]|h|rx2.")
+  contains(CHAT[#CHAT], "Shopping list goal reached: Silk Cloth (20/20)")
+
+  FP.Session.Stop(true)
+  FP.Plan.ClearNeeds()
+  _G.GetItemCount = savedCount
+end)
+
+test("crafting frame Farm Mats button adds missing reagents to shopping list", function()
+  FP.Plan.ClearNeeds()
+  local ts = CreateFrame("Frame", "TradeSkillFrame", UIParent)
+  _G.GetTradeSkillSelectionIndex = function() return 1 end
+  _G.GetTradeSkillNumReagents = function() return 2 end
+  _G.GetTradeSkillReagentInfo = function(_, i)
+    -- Reagent 1: need 10 Silk Cloth (4306), have 4 -> missing 6
+    -- Reagent 2: need 2 Wool Cloth (2592), have 5 -> missing 0
+    if i == 1 then return "Silk Cloth", nil, 10, 4 end
+    return "Wool Cloth", nil, 2, 5
+  end
+  _G.GetTradeSkillReagentItemLink = function(_, i)
+    return i == 1 and "|Hitem:4306|h[Silk Cloth]|h" or "|Hitem:2592|h[Wool Cloth]|h"
+  end
+
+  FIRE_EVENT("PLAYER_LOGIN")
+  FIRE_EVENT("TRADE_SKILL_SHOW")
+  ok(ts._fpFarmBtn ~= nil, "Farm Mats button attached to TradeSkillFrame")
+
+  ts._fpFarmBtn:Click()
+  eq(FP.Plan.NeedTarget(4306), 6, "missing reagent added with exact shortfall")
+  eq(FP.Plan.NeedTarget(2592), nil, "reagent already owned in sufficient count is skipped")
+
+  _G.TradeSkillFrame = nil
+  FP.Plan.ClearNeeds()
+end)
+
+test("discovery mode finds Best Gold/Hour and Best XP/Hour circuits and Shopping List UI populates", function()
+  UI.ShowDiscovery("gold")
+  RUN_JOBS()
+  ok(UI.state.result and #UI.state.result.areas >= 1, "DiscoverGold returns ranked zones")
+  contains(UI.frame.details:GetText(), "Estimated gold:")
+
+  UI.ShowDiscovery("xp")
+  RUN_JOBS()
+  ok(UI.state.result and #UI.state.result.areas >= 1, "DiscoverXP returns ranked zones")
+  contains(UI.frame.details:GetText(), "Estimated XP:")
+
+  FP.Plan.ClearNeeds()
+  FP.Plan.AddNeed(4306, 15)
+  FP.Plan.AddNeed(2592, 10)
+  UI.ShowShoppingList()
+  RUN_JOBS()
+  ok(UI.state.result and #UI.state.result.areas >= 1, "ShowShoppingList populates overlapping areas")
+  eq(UI.state.result.areas[1].matchCount, 2)
+  FP.Plan.ClearNeeds()
 end)
 
 local passed, failed = test_summary()

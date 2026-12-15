@@ -1,6 +1,6 @@
 local ADDON, FP = ...
 
--- Herb and ore nodes and skinnable beasts, from Forever Item Finder's data (see tools/build_data.py).
+-- Herb and ore nodes and skinnable beasts, from the bundled data (see tools/build_data.py).
 -- Fishing is not covered: no data source maps fishing pools to the items they give.
 local G = {}
 FP.Gather = G

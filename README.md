@@ -21,7 +21,8 @@ Farm & Travel Advisor is a World of Warcraft Forever addon for people who farm a
 - **Suggestions**: written advice about the mob levels in an area and the best drop spot overall.
 - **Efficiency ranking**: areas are ordered by estimated items per hour (spawn density, respawn, elites and how fast one player can clear them), not just by chance per kill. Your own saved sessions show up as "You measured ~N/h here".
 - **Route and warnings**: the selected area has a walking loop through its spawns, which you can draw on your **minimap** (the cogwheel button in the window corner, or `/farm minimap`: colour, thickness, opacity, stop dots, round or square minimap). It can also be drawn on the world map and the preview, both off by default. The Map areas category changes how areas are drawn (fill opacity, outline, labels, colour mode). Warnings for elites and mobs far above your level are shown in the details.
-- **Farm or buy**: the item's price (Auctionator or TSM if installed, otherwise the vendor sell price) and what farming is worth per hour.
+- **Farm or buy**: the item's price (Auctionator or TSM if installed, otherwise a bundled auction house snapshot, otherwise the vendor sell price), what farming is worth per hour, and what crafting it would cost.
+- **Shopping list from recipes**: `/farm craft [count] <item>` adds the reagents of the recipe that makes an item.
 - **Favourites, recent items, `/farm <item>` and tooltips**: quick access, plus a "farm here" line on item tooltips (hold Shift on an item once to look it up).
 - **Honest numbers**: drop chances come from your own kills, with a database estimate as a starting point. Anything unverified is clearly marked. Items per hour are estimates built on assumed respawn times and clear speed.
 - **Busy spinner**: a spinner and a short label in the window title bar show while a search or best-spot lookup is still calculating.
@@ -30,15 +31,13 @@ Farm & Travel Advisor is a World of Warcraft Forever addon for people who farm a
 ## Requirements
 
 - WoW Forever client (Interface 16001).
-- [LootInsight](https://www.curseforge.com/wow) 3.x, which provides the Forever spawn and drop data and records your kills. Without it only vendor and gathering search work.
 - Optional: [TomTom](https://www.curseforge.com/wow/addons/tomtom) for the navigation arrow (used when Shortest Path Forever is not installed).
 - Optional: [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever) (GPL-3.0, by cjber): when installed, **Navigate** hands the way to it (real terrain paths, tracker and arrow), and farm loops are ordered and drawn over real walking paths (Settings > Route). Nothing of its data is copied; the addon only uses its public API.
 
 ## Installation
 
 1. Download the latest release and extract the `FarmPlanner` folder into `World of Warcraft\_forever_\Interface\AddOns\`.
-2. Make sure LootInsight is installed and enabled.
-3. Log in (or `/reload`) and type `/farm`.
+2. Log in (or `/reload`) and type `/farm`.
 
 ## Quick start guide
 
@@ -104,7 +103,7 @@ When you arrive at a drop or gathering area, the session starts and the HUD open
 | `/farm stop` | Stop the current session |
 | `/farm history` | Open the session history window (`/farm history chat` prints the last 5 in chat) |
 | `/farm clear` | Remove map marks and the waypoint |
-| `/farm export` | Save the kills and drops LootInsight recorded (and the vendor stock you have seen) so they can be merged into the shipped data; then `/reload` (see below) |
+| `/farm export` | Save the kills and drops you recorded (and the vendor stock you have seen) so they can be merged into the shipped data; then `/reload` (see below) |
 | `/farm where` | Print your map id, coordinates and known spawn count (for checking data) |
 | `/farm map` | Print why the loop of the selected area is or is not drawn on the minimap and the world map |
 | `/farm nav` | Print which navigation addon is used (Shortest Path Forever, TomTom or the map pin) and what is installed |
@@ -112,10 +111,10 @@ When you arrive at a drop or gathering area, the session starts and the HUD open
 
 ## How the numbers work
 
-- **Spawn positions, levels and drop lists** come from LootInsight's Forever database.
-- **Your own kills** (recorded by LootInsight) give the real drop rate once a mob has 5 or more kills.
-- **Before that**, the starting estimate comes from the Forever Item Finder database (Classic percentages, shown as `~x% (database)`). Mobs that only appear in a reference list are shown as `unverified` with a very low chance.
-- **Vendors, herb and ore nodes, skinning and item names** are generated from the Forever Item Finder data (see below).
+- **Spawn positions, levels and drop lists** are bundled in `Data/` (built from ForeverDB, see below).
+- **Your own kills** give the real drop rate once a mob has 5 or more kills.
+- **Before that**, the starting estimate comes from the bundled ForeverDB data (shown as `~x% (database)`). Mobs that only appear in a reference list are shown as `unverified` with a very low chance.
+- **Vendors, herb and ore nodes, skinning and item names** are generated from the bundled data (see below).
 - **Mob type and caster/ranged flags** come from what you have targeted or moused over, otherwise they are guessed from the mob name.
 
 Gold counts looted coin plus the vendor sell price of looted items. Fishing is not supported because no data source maps fishing pools to items.
@@ -148,11 +147,13 @@ The tests run the real addon files in a Lua 5.1 interpreter (the version WoW use
 
 ## Updating the bundled data
 
-The files in `Data/` are generated. After Forever Item Finder updates, regenerate them:
+The files in `Data/` are generated. After ForeverDB updates, regenerate them:
 
 ```
-python tools/build_data.py [path/to/ForeverItemFinder/Data/Items.lua]
+python tools/build_data.py [path/to/ForeverDB/Data]
 ```
+
+The script merges ForeverDB (boss and rare loot, community drop tables, quest items, vendors, herb/ore/skinning points) on top of the existing baked data, resolves creature names to NPC ids, and bakes the auction house snapshot (`MarketData.lua`) and profession recipes (`RecipeData.lua`). Fishing pools are not used.
 
 Review the diff, commit and release. The build of the source data is recorded in each generated file's header.
 
@@ -169,7 +170,7 @@ The icons in `Media/` are exported from the full-size masters in `tools/art/` wi
 
 ## Troubleshooting
 
-- **The zone list is empty:** LootInsight is missing or disabled. Run `/farm debug`.
+- **The zone list is empty:** the bundled `Data/` files failed to load. Run `/farm debug`.
 - **No chance numbers for a mob:** you have no kills of it yet, so only the estimate is shown.
 - **Something looks wrong on the map:** run `/farm where` on a spot where you know the mob stands and open an issue with the output.
 - **Lua errors:** enable `/console scriptErrors 1` and include the message in your report.
@@ -178,8 +179,8 @@ The icons in `Media/` are exported from the full-size masters in `tools/art/` wi
 
 Farm & Travel Advisor is released under the **GNU GPL v3** (see `LICENSE`).
 
-- Vendor, gathering, drop-chance, level and item-name data are derived from [Forever Item Finder](https://www.curseforge.com/wow) (GPL-3.0).
-- Spawn and drop lists come from [LootInsight](https://www.curseforge.com/wow), which in turn uses public Wowhead Forever captures.
+- Vendor, gathering, drop-chance, level and item-name data are also derived from Forever Item Finder (GPL-3.0).
+- Data from ForeverDB.net (https://foreverdb.net). Community drop counts: Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables (CC BY-SA 4.0).
 - Optional navigation and walking paths: [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) (GPL-3.0-or-later), used through its public API only.
 - Minimap button: LibStub, CallbackHandler, LibDataBroker and LibDBIcon.
 

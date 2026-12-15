@@ -1,7 +1,7 @@
 local ADDON, FP = ...
 
--- Everything around the item search: favourites and recent items, price comparison (farm or buy), item
--- tooltips, finding an item by name or link, and the slash commands.
+-- Everything around the item search: favourites and recent items, shopping list, price comparison (farm or buy),
+-- item tooltips, crafting frame hooks, finding an item by name or link, and the slash commands.
 local Plan = {}
 FP.Plan = Plan
 
@@ -60,6 +60,76 @@ function Plan.IsRecent(id)
 end
 
 -- ---------------------------------------------------------------------------
+-- Shopping list: { [itemId] = targetCount }
+-- ---------------------------------------------------------------------------
+function Plan.AddNeed(itemId, count)
+  itemId = tonumber(itemId)
+  count = math.max(1, math.floor(tonumber(count) or 1))
+  if not itemId then return end
+  local d = db()
+  d.shoppingList = d.shoppingList or {}
+  d.shoppingList[itemId] = (d.shoppingList[itemId] or 0) + count
+end
+
+function Plan.SetNeed(itemId, count)
+  itemId = tonumber(itemId)
+  if not itemId then return end
+  local d = db()
+  d.shoppingList = d.shoppingList or {}
+  if not count or count <= 0 then
+    d.shoppingList[itemId] = nil
+  else
+    d.shoppingList[itemId] = math.floor(count)
+  end
+end
+
+function Plan.RemoveNeed(itemId)
+  Plan.SetNeed(itemId, nil)
+end
+
+function Plan.ClearNeeds()
+  db().shoppingList = {}
+end
+
+function Plan.NeedTarget(itemId)
+  local list = db().shoppingList
+  return list and list[itemId] or nil
+end
+
+function Plan.OwnedCount(itemId)
+  if _G.C_Item and _G.C_Item.GetItemCount then
+    return _G.C_Item.GetItemCount(itemId, true) or 0
+  end
+  if _G.GetItemCount then
+    return _G.GetItemCount(itemId, true) or 0
+  end
+  return 0
+end
+
+-- Returns { { id=, name=, target=, owned=, remaining= }, ... } sorted by name.
+function Plan.Needs(onlyMissing)
+  local out = {}
+  for id, target in pairs(db().shoppingList or {}) do
+    local owned = Plan.OwnedCount(id)
+    local rem = math.max(0, target - owned)
+    if not onlyMissing or rem > 0 then
+      out[#out + 1] = {
+        id = id,
+        name = itemLabel(id),
+        target = target,
+        owned = owned,
+        remaining = rem,
+      }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.name ~= b.name then return a.name < b.name end
+    return a.id < b.id
+  end)
+  return out
+end
+
+-- ---------------------------------------------------------------------------
 -- Finding an item by name, link or id
 -- ---------------------------------------------------------------------------
 -- Returns the best match { id =, name = } and up to four other candidates.
@@ -93,8 +163,17 @@ function Plan.FindItem(text)
 end
 
 -- ---------------------------------------------------------------------------
--- Prices: Auctionator or TSM when installed, the vendor sell price otherwise
+-- Prices: Auctionator or TSM when installed, then the bundled auction house snapshot, then the vendor sell price
 -- ---------------------------------------------------------------------------
+local function bundledPrice(itemId)
+  local md = FP.MarketData
+  if not md then return nil end
+  local region = (_G.GetCVar and tostring(_G.GetCVar("portal") or "") or ""):lower()
+  local r = md[region] or md.eu
+  local p = r and r.p[itemId]
+  if p and p > 0 then return p, "auction house snapshot, " .. (md[region] and region or "eu"):upper() end
+end
+
 -- Returns copper and a source label, or nil when no price is known.
 function Plan.Price(itemId)
   local api = _G.Auctionator and _G.Auctionator.API and _G.Auctionator.API.v1
@@ -107,8 +186,60 @@ function Plan.Price(itemId)
     if ok and type(p) == "number" and p > 0 then return p, "auction house (TSM)" end
   end
   local sell = FP.Session.SellPrice(itemId)
+  local ah, label = bundledPrice(itemId)
+  -- Whatever the auction house says, the vendor always pays the sell price.
+  if ah and (not sell or ah >= sell) then return ah, label end
   if sell and sell > 0 then return sell, "vendor sell price" end
   return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Recipes: what makes an item and what it costs to craft
+-- ---------------------------------------------------------------------------
+-- Returns { { spell=, profession=, name=, skill=, count=, reagents = { {id=, n=}, ... } }, ... } for an item.
+function Plan.Recipes(itemId)
+  local raw = FP.RecipeData and FP.RecipeData[itemId]
+  local out = {}
+  if not raw then return out end
+  for row in raw:gmatch("[^;]+") do
+local spell, prof, name, skill, _, count, reag = row:match("^(%d+)|([^|]*)|([^|]*)|(%d+)|(%d+)|(%d+)|(.*)$")
+    if spell then
+      local reagents = {}
+      for id, n in reag:gmatch("(%d+):(%d+)") do reagents[#reagents + 1] = { id = tonumber(id), n = tonumber(n) } end
+      out[#out + 1] = { spell = tonumber(spell), profession = prof, name = name, skill = tonumber(skill),
+        count = math.max(1, tonumber(count)), reagents = reagents }
+    end
+  end
+  return out
+end
+
+-- Cheapest known cost of crafting one item from priced reagents: copper, recipe. nil when a reagent has no price.
+function Plan.CraftCost(itemId)
+  local best, bestRecipe
+  for _, r in ipairs(Plan.Recipes(itemId)) do
+    local total = 0
+    for _, re in ipairs(r.reagents) do
+      local p = Plan.Price(re.id)
+      if not p then total = nil break end
+      total = total + p * re.n
+    end
+    if total then
+      total = total / r.count
+      if not best or total < best then best, bestRecipe = total, r end
+    end
+  end
+  return best, bestRecipe
+end
+
+-- Adds the reagents for crafting `count` of an item to the shopping list. Returns the recipe, or nil.
+function Plan.AddRecipeNeeds(itemId, count)
+  local recipes = Plan.Recipes(itemId)
+  if #recipes == 0 then return nil end
+  local _, recipe = Plan.CraftCost(itemId)
+  recipe = recipe or recipes[1]
+  local crafts = math.ceil(math.max(1, count or 1) / recipe.count)
+  for _, re in ipairs(recipe.reagents) do Plan.AddNeed(re.id, re.n * crafts) end
+  return recipe, crafts
 end
 
 -- Lines that compare farming an item against buying it; area is the selected drop or gather area.
@@ -122,7 +253,13 @@ function Plan.CompareLines(itemId, area)
     lines[#lines + 1] = string.format("%s: %s each. Farming here (~%.0f/h) is worth about %s per hour.",
       source:gsub("^%l", string.upper), money(price), area.perHour, money(price * area.perHour))
   else
-    lines[#lines + 1] = "No price known; install Auctionator or TSM to see what farming is worth."
+    lines[#lines + 1] = "No price known for this item."
+  end
+  local craft, recipe = Plan.CraftCost(itemId)
+  if craft then
+    lines[#lines + 1] = string.format("Crafting (%s) costs about %s each from auction house reagents%s.",
+      recipe.profession, money(math.floor(craft)),
+      (price and craft < price) and ", cheaper than buying" or "")
   end
   if vendors > 0 then
     lines[#lines + 1] = string.format("%d vendor(s) sell it: buying is instant, farming only pays if the item is cheaper to farm.", vendors)
@@ -131,7 +268,7 @@ function Plan.CompareLines(itemId, area)
 end
 
 -- ---------------------------------------------------------------------------
--- Item tooltips: "Farm here" for the best spot when it is already known; hold Shift to look it up
+-- Item tooltips & Crafting window hooks
 -- ---------------------------------------------------------------------------
 local searching = false
 
@@ -167,15 +304,65 @@ local function hookTooltips()
   end
 end
 
+local function hookCraftingFrames()
+  local function attachButton(frameName, getSelection, getNumReagents, getReagentInfo, getReagentLink)
+    local parent = _G[frameName]
+    if not parent or parent._fpFarmBtn then return end
+    local btn = FP.Widgets and FP.Widgets.NewButton(parent) or CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    btn:SetSize(84, 20)
+    btn:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -36, -42)
+    btn:SetText("Farm Mats")
+    btn:SetScript("OnClick", function()
+      local idx = getSelection and getSelection()
+      if not idx or idx <= 0 then return end
+      local added = 0
+      for i = 1, (getNumReagents(idx) or 0) do
+        local _, _, reqCount, playerCount = getReagentInfo(idx, i)
+        local link = getReagentLink(idx, i)
+        local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+        if id and reqCount then
+          local owned = playerCount or Plan.OwnedCount(id)
+          local missing = reqCount - owned
+          if missing > 0 then
+            Plan.AddNeed(id, missing)
+            added = added + 1
+          end
+        end
+      end
+      if added > 0 then
+        chat(string.format("added %d missing reagent(s) to your shopping list. Use /farm list to see overlapping zones.", added))
+        if FP.UI and FP.UI.ShowShoppingList then FP.UI.ShowShoppingList() end
+      else
+        chat("you already have all reagents for this recipe!")
+      end
+    end)
+    parent._fpFarmBtn = btn
+  end
+
+  local f = CreateFrame("Frame")
+  f:RegisterEvent("TRADE_SKILL_SHOW")
+  f:RegisterEvent("CRAFT_SHOW")
+  f:SetScript("OnEvent", function(_, event)
+    if event == "TRADE_SKILL_SHOW" then
+      attachButton("TradeSkillFrame", _G.GetTradeSkillSelectionIndex, _G.GetTradeSkillNumReagents,
+        _G.GetTradeSkillReagentInfo, _G.GetTradeSkillReagentItemLink)
+    elseif event == "CRAFT_SHOW" then
+      attachButton("CraftFrame", _G.GetCraftSelectionIndex, _G.GetCraftNumReagents,
+        _G.GetCraftReagentInfo, _G.GetCraftReagentItemLink)
+    end
+  end)
+end
+
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("PLAYER_LOGIN")
 loader:SetScript("OnEvent", function(self)
   self:UnregisterEvent("PLAYER_LOGIN")
   hookTooltips()
+  hookCraftingFrames()
 end)
 
 -- ---------------------------------------------------------------------------
--- Slash commands handled here: /farm <item>, /farm go, /farm fav, ...
+-- Slash commands handled here: /farm <item>, /farm go, /farm fav, /farm need, /farm list
 -- ---------------------------------------------------------------------------
 local function withItem(text, fn)
   local item, others = Plan.FindItem(text)
@@ -216,6 +403,40 @@ function Plan.Slash(msg)
     local names = {}
     for _, id in ipairs(db().recent or {}) do names[#names + 1] = itemLabel(id) end
     chat(#names > 0 and ("recent: " .. table.concat(names, ", ")) or "no recent items yet.")
+  elseif cmd == "need" and rest ~= "" then
+    local qty, itemText = rest:match("^(%d+)%s+(.+)$")
+    if not qty then qty, itemText = 1, rest end
+    withItem(itemText, function(it)
+      Plan.AddNeed(it.id, tonumber(qty))
+      chat(string.format("added %dx %s to shopping list (have %d/%d).",
+        tonumber(qty), it.name, Plan.OwnedCount(it.id), Plan.NeedTarget(it.id)))
+    end)
+  elseif cmd == "craft" and rest ~= "" then
+    local qty, itemText = rest:match("^(%d+)%s+(.+)$")
+    if not qty then qty, itemText = 1, rest end
+    withItem(itemText, function(it)
+      local recipe, crafts = Plan.AddRecipeNeeds(it.id, tonumber(qty))
+      if not recipe then
+        chat("no known recipe makes " .. it.name .. ".")
+        return
+      end
+      chat(string.format("added the reagents for %d craft(s) of %s (%s) to your shopping list. See /farm list.",
+        crafts, recipe.name, recipe.profession))
+    end)
+  elseif cmd == "list" then
+    if rest:lower() == "clear" then
+      Plan.ClearNeeds()
+      chat("shopping list cleared.")
+    else
+      local needs = Plan.Needs(false)
+      if #needs == 0 then
+        chat("shopping list is empty. Use /farm need <count> <item> or click 'Farm Mats' in a profession window.")
+      else
+        for _, n in ipairs(needs) do
+          chat(string.format("  %s: %d / %d", n.name, n.owned, n.target))
+        end
+      end
+    end
   else
     return false
   end

@@ -1,213 +1,542 @@
-"""Builds FarmPlanner's vendor and mob-level data from Forever Item Finder's shipped data (GPL-3.0).
+"""Merges ForeverDB.net's shipped data into FarmPlanner's baked data (Data/*.lua).
 
-Usage: python tools/build_data.py [path to ForeverItemFinder\\Data\\Items.lua]
-Writes Data/VendorData.lua, Data/MobLevels.lua and Data/GatherData.lua in the addon folder.
+Usage: python tools/build_data.py [path to ForeverDB\\Data]
+
+The Forever Item Finder data (GPL-3.0) baked earlier is the base layer: it is read back from Data/ and never loses an
+entry. ForeverDB.net's data (GPL-3.0 with attribution; community counts CC BY-SA 4.0) is merged on top and rewrites
+Data/DropData.lua, SpawnData.lua, MobLevels.lua, ItemNames.lua, VendorData.lua and GatherData.lua (points are added, none
+removed), plus MarketData.lua (auction house snapshot) and RecipeData.lua (professions) from scratch.
+Running it again with the same inputs gives the same files.
+
+ForeverDB knows open-world drops only by creature name (Items.lua "d", LootCommunity.lua). A name is resolved to every
+creature of that name that has known spawn spots (a name shared by more than MAX_SAME_NAME is too vague and skipped).
+When sources disagree about one item and creature, the first of these wins:
+  1 dungeon/raid boss loot ForeverDB players measured (Loot.lua)   2 ForeverDB's best measured source (Items.lua)
+  3 other players' counts (LootCommunity.lua)   4 the baked Item Finder / Classic chance   5 Classic quest items
 """
 import os
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_SRC = os.path.join(ROOT, "..", "ForeverItemFinder", "Data", "Items.lua")
-
-
-def block(text, name):
-    m = re.search(r"^D\." + name + r" = \[=\[\n(.*?)^\]=\]", text, re.S | re.M)
-    if not m:
-        raise SystemExit("block not found: " + name)
-    return m.group(1).split("\n")
+DATA = os.path.join(ROOT, "Data")
+DEFAULT_SRC = r"C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ForeverDB\Data"
+MAX_SAME_NAME = 12
+B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+STR = r'"((?:[^"\\]|\\.)*)"'
+JUNK = re.compile(r"^(OLD|zz|DEPRECATED|\[?DNT\]?)", re.I)
 
 
 def q(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def unq(s):
+    return re.sub(r"\\(.)", r"\1", s)
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def write(name, parts):
+    with open(os.path.join(DATA, name), "w", encoding="utf-8", newline="\n") as f:
+        f.write("".join(parts))
+
+
+def section(text, name):
+    """Lines of a `name = {` table in one of our generated files, up to its closing brace line."""
+    m = re.search(r"^" + name + r" = \{\n(.*?)^\},?$", text, re.S | re.M)
+    return m.group(1) if m else ""
+
+
+def pairs(text):
+    """[id]="string", lines -> {id: string}"""
+    return dict((int(a), unq(b)) for a, b in re.findall(r"^\[(\d+)\]=" + STR + ",$", text, re.M))
+
+
+def ns_table(text, name):
+    """Body of `ns.<name> = {...}`, whether it spans one line or many."""
+    m = re.search(r"^ns\." + name + r"\s*=\s*\{", text, re.M)
+    if not m:
+        return ""
+    depth, in_str, i = 0, False, m.end() - 1
+    while i < len(text):
+        c = text[i]
+        if in_str:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[m.end():i]
+        i += 1
+    return text[m.end():]
+
+
+def enc_spot(x, y):
+    """Per-mille x and y as four base-64 characters (World/Vendors.lua decodeSpots)."""
+    x, y = max(0, min(4095, int(round(x)))), max(0, min(4095, int(round(y))))
+    return B64[x // 64] + B64[x % 64] + B64[y // 64] + B64[y % 64]
+
+
+def decode_points(s):
+    """ForeverDB gathering points: 4 base-36 characters each, x then y in tenths of a percent (= per mille)."""
+    return [(int(s[i:i + 2], 36), int(s[i + 2:i + 4], 36)) for i in range(0, len(s) - 3, 4)]
+
+
+def parse_spots(raw):
+    """'map:xyxy..;map:xyxy..' -> {map: [(x, y)]} (World/Vendors.lua decodeSpots)."""
+    out = {}
+    for part in raw.split(";"):
+        mp, _, s = part.partition(":")
+        if not mp.isdigit():
+            continue
+        for i in range(0, len(s) - 3, 4):
+            a, b, c, d = (B64.index(ch) for ch in s[i:i + 4])
+            out.setdefault(int(mp), []).append((a * 64 + b, c * 64 + d))
+    return out
+
+
+class SpotSet:
+    """Spots per map that refuses a point within NEAR per mille of one it already holds."""
+    NEAR = 5
+
+    def __init__(self):
+        self.pts, self.grid = {}, {}
+
+    def add(self, mp, x, y):
+        g, n = self.grid.setdefault(mp, {}), self.NEAR
+        cx, cy = x // n, y // n
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for ox, oy in g.get((cx + dx, cy + dy), ()):
+                    if abs(ox - x) < n and abs(oy - y) < n:
+                        return False
+        g.setdefault((cx, cy), []).append((x, y))
+        self.pts.setdefault(mp, []).append((x, y))
+        return True
+
+    def encode(self, only=None):
+        pts = self.pts if only is None else only
+        return ";".join("%d:%s" % (mp, "".join(enc_spot(x, y) for x, y in pts[mp])) for mp in sorted(pts) if pts[mp])
+
+
+def build_gather(src, fdb_build, header):
+    """Adds ForeverDB's herb, ore and skinning points to the baked GatherData.lua; nothing already there is removed."""
+    text = read(os.path.join(DATA, "GatherData.lua"))
+    nodes, skin, names = pairs(section(text, "nodes")), pairs(section(text, "skin")), pairs(section(text, "names"))
+    objects, beasts = pairs(section(text, "objects")), pairs(section(text, "beasts"))
+    g_t = read(os.path.join(src, "Gather.lua"))
+
+    kinds = {}
+    for k, body in re.findall(r"^\s{4}\[(\d+)\] = \{ (.*) \},?$", g_t.split("  zones = {")[0], re.M):
+        kind = {}
+        for fld in ("n", "p"):
+            m = re.search(r'\b%s = "((?:[^"\\]|\\.)*)"' % fld, body)
+            kind[fld] = unq(m.group(1)) if m else ""
+        for fld in ("item",):
+            m = re.search(r"\b%s = (\d+)" % fld, body)
+            kind[fld] = int(m.group(1)) if m else 0
+        for fld in ("o", "npc"):
+            m = re.search(r"\b%s = \{([\d, ]*)\}" % fld, body)
+            kind[fld] = [int(v) for v in m.group(1).split(",") if v.strip()] if m else []
+        kinds[int(k)] = kind
+
+    points = {}  # kind -> {map: [(x, y)]}
+    zones_t = g_t.split("  zones = {", 1)[1]
+    for zone, zbody in re.findall(r"^    \[(\d+)\] = \{ fish = .*?\bk = \{\n(.*?)^    \} \},?$", zones_t, re.S | re.M):
+        for k, body in re.findall(r"^\s{6}\[(\d+)\] = \{ (.*) \},?$", zbody, re.M):
+            for fld in ("c", "f"):
+                m = re.search(r'\b%s = "([0-9a-z]*)"' % fld, body)
+                if m:
+                    points.setdefault(int(k), {}).setdefault(int(zone), []).extend(decode_points(m.group(1)))
+
+    def spotset(raw_list):
+        s = SpotSet()
+        for raw in raw_list:
+            for mp, pts in parse_spots(raw).items():
+                for x, y in pts:
+                    s.add(mp, x, y)
+        return s
+
+    stats = dict(spots=0, objects=0, items=0, beasts=0)
+    for k, kind in sorted(kinds.items()):
+        if kind["p"] not in ("herb", "mine") or not kind["item"] or not kind["o"] or k not in points:
+            continue
+        item, cat = kind["item"], "herb" if kind["p"] == "herb" else "ore"
+        refs = [int(r.split("~")[0]) for r in nodes.get(item, "").split(",") if r]
+        target = next((r for r in refs if r in objects), None)
+        if target is None:  # an item the baked data has no node for
+            target = kind["o"][0]
+            nodes[item] = ",".join(x for x in (nodes.get(item), "%d~10000" % target) if x)
+            objects[target] = "%s|%s|" % (kind["n"], cat)
+            names.setdefault(item, kind["n"])
+            stats["objects"] += 1
+            stats["items"] += 1
+        known = spotset(objects[r].split("|", 2)[2] for r in set(refs + [target]) if r in objects)
+        name, ocat, _ = objects[target].split("|", 2)
+        fresh = {}
+        for mp, pts in points[k].items():
+            for x, y in pts:
+                if known.add(mp, x, y):
+                    fresh.setdefault(mp, []).append((x, y))
+                    stats["spots"] += 1
+        if fresh:
+            have = parse_spots(objects[target].split("|", 2)[2])
+            merged = SpotSet()
+            for mp, pts in have.items():
+                for x, y in pts:
+                    merged.pts.setdefault(mp, []).append((x, y))
+            for mp, pts in fresh.items():
+                merged.pts.setdefault(mp, []).extend(pts)
+            objects[target] = "%s|%s|%s" % (name, ocat, merged.encode())
+
+    for kind in kinds.values():
+        if kind["p"] != "skin":
+            continue
+        for npc in kind["npc"]:
+            if npc not in beasts:
+                continue
+            name, spots = beasts[npc].split("|", 1)
+            known = spotset([spots])
+            fresh = {}
+            for k2, pts_by_map in points.items():
+                if kinds.get(k2) is kind:
+                    for mp, pts in pts_by_map.items():
+                        for x, y in pts:
+                            if known.add(mp, x, y):
+                                fresh.setdefault(mp, []).append((x, y))
+            if fresh:
+                have = parse_spots(spots)
+                merged = SpotSet()
+                for mp, pts in list(have.items()) + list(fresh.items()):
+                    merged.pts.setdefault(mp, []).extend(pts)
+                beasts[npc] = "%s|%s" % (name, merged.encode())
+                stats["beasts"] += 1
+                stats["spots"] += sum(len(p) for p in fresh.values())
+
+    out = [header, "local _, FP = ...\n", "FP.GatherData = {\nnodes = {\n"]
+    for title, tbl in (("nodes", None), ("skin", skin), ("names", names), ("objects", objects), ("beasts", beasts)):
+        if tbl is None:
+            out += ["[%d]=%s,\n" % (i, q(nodes[i])) for i in sorted(nodes)]
+            continue
+        out.append("},\n%s = {\n" % title)
+        out += ["[%d]=%s,\n" % (i, q(tbl[i])) for i in sorted(tbl)]
+    out.append("},\n}\n")
+    write("GatherData.lua", out)
+    return stats
+
+
+def build_market(src, header, wanted):
+    """Auction house market prices per region, in copper, for items the addon knows (worth: sold by 2+ auctions)."""
+    text = read(os.path.join(src, "Market.lua"))
+    out = [header, "local _, FP = ...\n",
+           "-- [region][itemId] = market price in copper (Blizzard auction house data from ForeverDB.net)\n",
+           "FP.MarketData = {\n"]
+    kept = {}
+    for region, at, body in re.findall(r'^  (\w+) = \{ at = "([^"]*)", items = "([^"]*)"', text, re.M):
+        rows = {}
+        for ent in body.split(";"):
+            f = ent.split(",")  # item, price, houses, units
+            if len(f) == 4 and f[0].isdigit() and f[1].isdigit() and int(f[0]) in wanted and int(f[1]) > 0:
+                rows[int(f[0])] = int(f[1])
+        kept[region] = len(rows)
+        out.append("%s = { at = %s, p = {\n" % (region, q(at)))
+        out += ["[%d]=%d,\n" % (i, rows[i]) for i in sorted(rows)]
+        out.append("} },\n")
+    out.append("}\n")
+    write("MarketData.lua", out)
+    return kept
+
+
+def build_recipes(src, header, names_out):
+    """Profession recipes by the item they make; reagent and product names are added to names_out when missing."""
+    text = read(os.path.join(src, "Recipes.lua"))
+    body = ns_table(text, "recipes")
+    by_item, count = {}, 0
+    pos_prof = [(m.start(), m.group(1)) for m in re.finditer(r"(\w+)=\{\{", body)]
+    row_rx = re.compile(r"\{(\d+)," + STR + r",(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)," + STR + ",")
+    for m in row_rx.finditer(body):
+        spell, name, skill, yellow, _, _, made, n, reagents = m.groups()
+        if not int(made) or not reagents:
+            continue
+        prof = [p for pos, p in pos_prof if pos <= m.start()][-1]
+        by_item.setdefault(int(made), []).append("|".join([spell, prof, unq(name), skill, yellow, n, reagents]))
+        count += 1
+    for i, n in re.findall(r"\[(\d+)\]=" + STR, ns_table(text, "names")):
+        names_out.setdefault(int(i), "9" + unq(n))
+    out = [header, "local _, FP = ...\n",
+           "-- [itemMade] = \"spell|profession|name|skill needed|yellow|count|item:n,item:n\" rows joined by ';'\n",
+           "FP.RecipeData = {\n"]
+    out += ["[%d]=%s,\n" % (i, q(";".join(by_item[i]))) for i in sorted(by_item)]
+    out.append("}\n")
+    write("RecipeData.lua", out)
+    return count, len(by_item)
+
+
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SRC
-    if not os.path.isfile(src):
-        raise SystemExit("Items.lua not found: " + src)
-    os.makedirs(os.path.join(ROOT, "Data"), exist_ok=True)
-    with open(src, encoding="utf-8") as f:
-        text = f.read()
-    build = re.search(r'^D\.build = "([^"]*)"', text, re.M).group(1)
+    for need in ("Items.lua", "Loot.lua", "LootCommunity.lua", "QuestClassic.lua", "QuestXP.lua", "Rares.lua",
+                 "NPCs.lua", "SearchNames.lua", "Dungeons.lua"):
+        if not os.path.isfile(os.path.join(src, need)):
+            raise SystemExit("not a ForeverDB Data folder, missing %s: %s" % (need, src))
+    items_t = read(os.path.join(src, "Items.lua"))
+    fdb_build = re.search(r"build (\d[\d.]*\d)", items_t.split("\n", 1)[0]).group(1)
 
-    npcs = {}
-    for line in block(text, "npcs"):
-        parts = line.split("|", 4)
-        if len(parts) < 5 or not parts[0].isdigit():
+    # ---- the baked base layer ---------------------------------------------------------------------------------------
+    spawn_t = read(os.path.join(DATA, "SpawnData.lua"))
+    m = re.search(r"Item Finder data \(build ([^,]*),", spawn_t.split("\n", 1)[0])
+    if_build = m.group(1) if m else "?"
+    spawn = {}  # npc -> [name, {map: encoded spots}]
+    refs = {}  # "@npc" in a baked row: it stands where that creature stands
+    for npc, raw in pairs(spawn_t).items():
+        name, spots = raw.split("|", 1)
+        parts = [p for p in spots.split(";") if p]
+        spawn[npc] = [name, dict((int(a), b) for a, b in (p.split(":", 1) for p in parts if not p.startswith("@")))]
+        refs[npc] = [int(p[1:]) for p in parts if p.startswith("@")]
+
+    drops_t = read(os.path.join(DATA, "DropData.lua"))
+    prio = {}  # (item, npc) -> (rank, chance in hundredths of a percent)
+
+    def put(item, npc, chance, rank):
+        cur = prio.get((item, npc))
+        if cur is None or rank < cur[0] or (rank == cur[0] and chance > cur[1]):
+            prio[(item, npc)] = (rank, chance)
+
+    for item, lst in pairs(section(drops_t, "items")).items():
+        for part in lst.split(","):
+            npc, c = part.split("~")
+            put(item, int(npc), int(c), 4)
+    world = dict((int(a), int(b)) for a, b in re.findall(r"^\[(\d+)\]=(\d+),$", section(drops_t, "world"), re.M))
+
+    levels = pairs(read(os.path.join(DATA, "MobLevels.lua")))
+    item_names = pairs(read(os.path.join(DATA, "ItemNames.lua")))
+    vend_t = read(os.path.join(DATA, "VendorData.lua"))
+    v_items = dict((i, [int(n) for n in s.split(",") if n]) for i, s in pairs(section(vend_t, "items")).items())
+    v_names = pairs(section(vend_t, "names"))
+    v_npcs = pairs(section(vend_t, "npcs"))
+    base = (len(prio), len(spawn), len(levels), len(item_names), len(v_npcs))
+
+    # ---- ForeverDB: creatures (names, spawn spots, levels) ------------------------------------------------------------
+    def add_spawn(npc, name, by_map):
+        if not by_map:
+            return
+        cur = spawn.setdefault(npc, [name, {}])
+        for mp, s in by_map.items():
+            cur[1].setdefault(mp, s)
+
+    qc_t = read(os.path.join(src, "QuestClassic.lua"))
+    for npc, raw in pairs(re.search(r"^ns\.qcNpc = \{\n(.*?)^\}", qc_t, re.S | re.M).group(1)).items():
+        name, _, spots = raw.partition("|")
+        by_map = {}
+        for sp in spots.split():
+            v = int(sp, 36)  # map * 1e6 + x per-mille * 1e3 + y per-mille
+            mp, x, y = v // 10 ** 6, (v % 10 ** 6) // 1000, v % 1000
+            by_map[mp] = by_map.get(mp, "") + enc_spot(x, y)
+        add_spawn(npc, name, by_map)
+
+    for npc, row in pairs(read(os.path.join(src, "Rares.lua"))).items():
+        f = row.split("|")
+        if len(f) < 14:
             continue
-        npc = int(parts[0])
-        m = re.match(r"^(\d*)([a-z]?)$", parts[3])
-        rank, side = (m.group(1), m.group(2)) if m else ("", "")
-        npcs[npc] = (parts[1], parts[2], rank, side, parts[4])
+        by_map = {}
+        for grp in f[12].split():  # "map:x,y;x,y map:x,y" in percent
+            mp, _, pts = grp.partition(":")
+            for tok in pts.split(";"):
+                xy = re.match(r"^([\d.]+),([\d.]+)$", tok)
+                if mp.isdigit() and xy:
+                    by_map[int(mp)] = by_map.get(int(mp), "") + enc_spot(float(xy.group(1)) * 10, float(xy.group(2)) * 10)
+        add_spawn(npc, f[0], by_map)
+        if npc not in levels and f[1].isdigit() and f[2].isdigit() and f[4].isdigit():
+            levels[npc] = "%s-%s|%s" % (f[1], f[2], f[4])
 
-    names = {}
-    for line in block(text, "seed"):
-        parts = line.split(":", 10)
-        if len(parts) == 11 and parts[0].isdigit():
-            names[int(parts[0])] = parts[10]
+    xp_t = read(os.path.join(src, "QuestXP.lua"))
+    packed = re.search(r"^local packed = \{\n(.*?)^\}", xp_t, re.S | re.M)
+    for lv, s in re.findall(r'^\[(\d+)\]="([^"]*)"', packed.group(1) if packed else "", re.M):
+        lo, hi, npc = int(lv) // 100, int(lv) % 100, 0
+        for d in s.split():  # base-36 differences from the creature before
+            npc += int(d, 36)
+            if npc in spawn and npc not in levels and lo and hi:
+                levels[npc] = "%d-%d|0" % (lo, hi)
 
-    items = {}
-    used = set()
-    for line in block(text, "sources"):
-        if ":" not in line:
+    for npc, targets in refs.items():
+        for t in targets:
+            for mp, s in (spawn.get(t) or [None, {}])[1].items():
+                spawn[npc][1].setdefault(mp, s)
+
+    by_name = {}
+    for npc, (name, maps) in spawn.items():
+        if maps:
+            by_name.setdefault(name.lower(), []).append(npc)
+
+    # ---- ForeverDB: drops -----------------------------------------------------------------------------------------------
+    stats = dict(boss=0, items=0, community=0, quest=0, vague=0, unknown=0)
+
+    def by_creature_name(item, name, chance, rank, key):
+        ids = by_name.get(name.lower())
+        if not ids:
+            stats["unknown"] += 1
+        elif len(ids) > MAX_SAME_NAME:
+            stats["vague"] += 1
+        else:
+            for npc in ids:
+                put(item, npc, chance, rank)
+            stats[key] += 1
+
+    for npc, loot in re.findall(r'npc = (\d+),[^{}]*?loot = "([^"]*)"', read(os.path.join(src, "Loot.lua"))):
+        for ent in loot.split(";"):  # item:pct:src:h:kills:seen
+            f = ent.split(":")
+            if len(f) >= 2 and f[0].isdigit() and float(f[1]) > 0:
+                put(int(f[0]), int(npc), int(round(float(f[1]) * 100)), 1)
+                stats["boss"] += 1
+
+    for item, entry in re.findall(r"\[(\d+)\]=" + STR, ns_table(items_t, "items")):
+        for part in unq(entry).split("|"):  # d<creature>~<x10>~<classic>~<sources>~<hundredths of a percent>
+            f = part[1:].split("~")
+            if part.startswith("d") and len(f) >= 5 and not f[0].startswith("a creature in Forever") \
+                    and f[4].isdigit() and int(f[4]) > 0:
+                by_creature_name(int(item), f[0], min(int(f[4]), 10000), 2, "items")
+
+    for item, entry in re.findall(r"\[(\d+)\]=" + STR, read(os.path.join(src, "LootCommunity.lua"))):
+        for part in unq(entry).split(";"):  # creature~hundredths of a percent~corpses
+            f = part.split("~")
+            if len(f) == 3 and not f[0].startswith("NPC ") and f[1].isdigit() and int(f[1]) > 0:
+                by_creature_name(int(item), f[0], min(int(f[1]), 10000), 3, "community")
+
+    for item, s in pairs(ns_table(qc_t, "qcItem")).items():  # "n<creature>:<%> o<object>:<%>"
+        for npc, pct in re.findall(r"n(\d+):([\d.]+)", s):
+            if float(pct) > 0:
+                put(item, int(npc), int(round(float(pct) * 100)), 5)
+                stats["quest"] += 1
+    for item, body in re.findall(r"^\[(\d+)\]=\{(.*?)\},?$", ns_table(xp_t, "qdrop"), re.M):
+        for npc, pct in re.findall(r"\[(\d+)\]=([\d.]+)", body):
+            if float(pct) > 0:
+                put(int(item), int(npc), min(int(round(float(pct) * 100)), 10000), 5)
+                stats["quest"] += 1
+
+    # Rares are known by id, so their loot (item,quality,percent,seen|classic,name~...) needs no name matching.
+    loot_names = {}
+    for npc, row in pairs(read(os.path.join(src, "Rares.lua"))).items():
+        f = row.split("|")
+        for ent in (f[15].split("~") if len(f) > 15 else []):
+            p = ent.split(",", 4)
+            if len(p) < 4 or not p[0].isdigit():
+                continue
+            if len(p) == 5:
+                loot_names.setdefault(int(p[0]), p[4])
+            if re.match(r"^[\d.]+$", p[2]) and float(p[2]) > 0:
+                put(int(p[0]), npc, min(int(round(float(p[2]) * 100)), 10000), 1 if p[3] == "s" else 2)
+                stats["rare"] = stats.get("rare", 0) + 1
+
+    # ---- item names for everything with a source ----------------------------------------------------------------------
+    known, quality = dict(loot_names), {}
+    for i, n in re.findall(r"\[(\d+)\]=" + STR, ns_table(read(os.path.join(src, "SearchNames.lua")), "searchItemNames")):
+        known[int(i)] = unq(n)
+    for i, n in pairs(ns_table(read(os.path.join(src, "Dungeons.lua")), "dgItems")).items():
+        nm, _, qd = n.rpartition("|")
+        known.setdefault(i, nm)
+        if qd.isdigit():
+            quality[i] = qd[:1]
+    npcs_t = read(os.path.join(src, "NPCs.lua"))
+    for i, n in re.findall(r"\[(\d+)\]=" + STR, ns_table(npcs_t, "soldNames")):
+        known.setdefault(int(i), unq(n))
+
+    items_out = {}
+    for (item, npc), (rank, chance) in prio.items():
+        if item not in item_names:
+            nm = known.get(item)
+            if not nm or JUNK.match(nm):
+                continue
+            item_names[item] = quality.get(item, "9") + nm
+        items_out.setdefault(item, []).append((npc, chance, rank))
+
+    # ---- vendors ----------------------------------------------------------------------------------------------------
+    npc_rx = re.compile(r"\[(\d+)\]=\{" + STR + "," + STR + r",(\d+),([\d.]+),([\d.]+)," + STR + r",\d\}")
+    fdb_npcs = dict((int(n), (unq(name), int(mp), float(x), float(y), side.lower()))
+                    for n, name, _, mp, x, y, side in npc_rx.findall(ns_table(npcs_t, "npcs")))
+    new_vendors = 0
+    for item, nums in re.findall(r"\[(\d+)\]=\{([\d,]*)\}", ns_table(npcs_t, "sold")):
+        item = int(item)
+        if item not in known and item not in v_names:
             continue
-        iid, refs = line.split(":", 1)
-        vend = [int(r[1:]) for r in refs.split(",") if re.fullmatch(r"v\d+", r)]
-        vend = [n for n in vend if n in npcs and npcs[n][4]]
-        if vend and int(iid) in names:
-            items[int(iid)] = vend
-            used.update(vend)
+        for npc in [int(v) for v in nums.split(",") if v][0::4]:  # npc, price, stack, limited
+            if npc not in fdb_npcs:
+                continue
+            if npc not in v_npcs:
+                name, mp, x, y, side = fdb_npcs[npc]
+                v_npcs[npc] = "|".join([name, side, "%d:%s" % (mp, enc_spot(x * 10, y * 10))])
+                new_vendors += 1
+            if npc not in v_items.setdefault(item, []):
+                v_items[item].append(npc)
+            v_names.setdefault(item, known.get(item, ""))
+    v_names = dict((i, n) for i, n in v_names.items() if n)
+    v_items = dict((i, sorted(l)) for i, l in v_items.items() if i in v_names)
+    for i in v_items:
+        item_names.setdefault(i, quality.get(i, "9") + v_names[i])
 
-    header = "-- Generated by tools/build_data.py from Forever Item Finder data (build %s, GPL-3.0). Do not edit.\n" % build
-    out = [header, "local _, FP = ...\n", "FP.VendorData = {\n", "items = {\n"]
-    for iid in sorted(items):
-        out.append("[%d]=%s,\n" % (iid, q(",".join(map(str, items[iid])))))
-    out.append("},\nnames = {\n")
-    for iid in sorted(items):
-        out.append("[%d]=%s,\n" % (iid, q(names[iid])))
-    out.append("},\nnpcs = {\n")
-    for n in sorted(used):
-        name, lvl, rank, side, spots = npcs[n]
-        out.append("[%d]=%s,\n" % (n, q("|".join([name, side, spots]))))
+    # ---- write ------------------------------------------------------------------------------------------------------
+    header = ("-- Generated by tools/build_data.py from Forever Item Finder data (build %s, GPL-3.0) merged with ForeverDB.net "
+              "data (build %s; Data from ForeverDB.net, https://foreverdb.net; community drop counts: Forever Drop Tables "
+              "contributors, https://github.com/valcheffnet/DropTables, CC BY-SA 4.0). Do not edit.\n") % (if_build, fdb_build)
+    head = [header, "local _, FP = ...\n"]
+
+    recipes = build_recipes(src, header, item_names)
+    gather = build_gather(src, fdb_build, header)
+    market = build_market(src, header, set(item_names))
+
+    out = head + ["FP.DropData = {\nitems = {\n"]
+    for item in sorted(items_out):
+        rows = sorted(items_out[item], key=lambda r: (-r[1], r[2], r[0]))
+        out.append("[%d]=%s,\n" % (item, q(",".join("%d~%d" % (n, c) for n, c, _ in rows))))
+    out.append("},\nworld = {\n")
+    out += ["[%d]=%d,\n" % (i, world[i]) for i in sorted(world)]
     out.append("},\n}\n")
-    with open(os.path.join(ROOT, "Data", "VendorData.lua"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("".join(out))
+    write("DropData.lua", out)
 
-    lv = [header, "local _, FP = ...\n", "-- npc = \"min-max|rank\" (rank 1 elite, 2 rare elite, 3 boss, 4 rare)\n", "FP.MobLevels = {\n"]
-    for n in sorted(npcs):
-        name, lvl, rank, side, spots = npcs[n]
-        if lvl:
-            lv.append("[%d]=%s,\n" % (n, q("%s|%s" % (lvl, rank or "0"))))
-    lv.append("}\n")
-    with open(os.path.join(ROOT, "Data", "MobLevels.lua"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("".join(lv))
+    out = head + ["-- [npcId] = \"name|map:xyxy;map:xyxy\" (same base64 per-mille format as VendorData)\n", "FP.SpawnData = {\n"]
+    kept = 0
+    for npc in sorted(set(n for _, n in prio)):
+        if npc in spawn and spawn[npc][1]:
+            name, maps = spawn[npc]
+            out.append("[%d]=%s,\n" % (npc, q(name + "|" + ";".join("%d:%s" % (mp, maps[mp]) for mp in sorted(maps)))))
+            kept += 1
+    out.append("}\n")
+    write("SpawnData.lua", out)
 
-    # Gathering: herb and ore nodes (objects whose "level" field is a skill line) and skinned beasts.
-    PROF = {"182": "herb", "186": "ore"}
-    objs = {}
-    for line in block(text, "objects"):
-        p = line.split("|", 4)
-        if len(p) == 5 and p[0].isdigit() and p[2] in PROF:
-            objs[int(p[0])] = (p[1], PROF[p[2]], p[4])
-    g_nodes, g_skin, used_objs, used_skin = {}, {}, set(), set()
-    for line in block(text, "sources"):
-        if ":" not in line:
-            continue
-        iid, refs = line.split(":", 1)
-        iid = int(iid)
-        if iid not in names:
-            continue
-        nodes, skin = [], []
-        for r in refs.split(","):
-            m = re.fullmatch(r"o(\d+)(?:~(\d*))?", r)
-            if m and int(m.group(1)) in objs:
-                nodes.append("%s~%s" % (m.group(1), m.group(2) or "0"))
-                used_objs.add(int(m.group(1)))
-            elif r.startswith("s"):
-                for n, mp in re.findall(r"/(\d+)\.(\d+)", r):
-                    if int(n) in npcs and npcs[int(n)][4]:
-                        skin.append("%s.%s" % (n, mp))
-                        used_skin.add(int(n))
-        if nodes:
-            g_nodes[iid] = ",".join(nodes)
-        if skin:
-            g_skin[iid] = ",".join(skin)
-    gl = [header, "local _, FP = ...\n", "FP.GatherData = {\n", "nodes = {\n"]
-    for iid in sorted(g_nodes):
-        gl.append("[%d]=%s,\n" % (iid, q(g_nodes[iid])))
-    gl.append("},\nskin = {\n")
-    for iid in sorted(g_skin):
-        gl.append("[%d]=%s,\n" % (iid, q(g_skin[iid])))
-    gl.append("},\nnames = {\n")
-    for iid in sorted(set(g_nodes) | set(g_skin)):
-        gl.append("[%d]=%s,\n" % (iid, q(names[iid])))
-    gl.append("},\nobjects = {\n")
-    for o in sorted(used_objs):
-        name, kind, spots = objs[o]
-        gl.append("[%d]=%s,\n" % (o, q("|".join([name, kind, spots]))))
-    gl.append("},\nbeasts = {\n")
-    for n in sorted(used_skin):
-        gl.append("[%d]=%s,\n" % (n, q("|".join([npcs[n][0], npcs[n][4]]))))
-    gl.append("},\n}\n")
-    with open(os.path.join(ROOT, "Data", "GatherData.lua"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("".join(gl))
-    # Names and quality of every item that has a known source, so lists never wait for the client item cache.
-    qual = {}
-    for line in block(text, "seed"):
-        parts = line.split(":", 10)
-        if len(parts) == 11 and parts[0].isdigit():
-            qual[int(parts[0])] = parts[2]
-    sourced = set()
-    for line in block(text, "sources"):
-        if ":" in line:
-            sourced.add(int(line.split(":", 1)[0]))
-    nl = [header, "local _, FP = ...\n", "-- [itemId] = quality digit followed by the name\n", "FP.ItemNames = {\n"]
-    for iid in sorted(sourced):
-        if iid in names:
-            nl.append("[%d]=%s,\n" % (iid, q(qual.get(iid, "1")[:1] + names[iid])))
-    nl.append("}\n")
-    with open(os.path.join(ROOT, "Data", "ItemNames.lua"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("".join(nl))
+    out = head + ["-- npc = \"min-max|rank\" (rank 1 elite, 2 rare elite, 3 boss, 4 rare)\n", "FP.MobLevels = {\n"]
+    out += ["[%d]=%s,\n" % (n, q(levels[n])) for n in sorted(levels)]
+    out.append("}\n")
+    write("MobLevels.lua", out)
 
-    # Known drop chances (Classic percentages, in hundredths of a percent) and world-drop flags.
-    d_items, d_world = {}, {}
-    for line in block(text, "sources"):
-        if ":" not in line:
-            continue
-        iid, refs = line.split(":", 1)
-        iid = int(iid)
-        ls = []
-        for r in refs.split(","):
-            m = re.fullmatch(r"l(\d+)(?:~(\d*)b?)?", r)
-            if m:
-                ls.append("%s~%s" % (m.group(1), m.group(2) or "0"))
-        if ls:
-            d_items[iid] = ",".join(ls)
-        for r in refs.split(","):
-            m = re.match(r"w(\d+)", r)
-            if m:
-                d_world[iid] = int(m.group(1))
-    dl = [header, "local _, FP = ...\n", "FP.DropData = {\nitems = {\n"]
-    for iid in sorted(d_items):
-        dl.append("[%d]=%s,\n" % (iid, q(d_items[iid])))
-    dl.append("},\nworld = {\n")
-    for iid in sorted(d_world):
-        dl.append("[%d]=%d,\n" % (iid, d_world[iid]))
-    dl.append("},\n}\n")
-    with open(os.path.join(ROOT, "Data", "DropData.lua"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("".join(dl))
-    print("drop items", len(d_items), "world-drop items", len(d_world))
-    print("gather items", len(g_nodes), "skin items", len(g_skin), "nodes", len(used_objs), "beasts", len(used_skin))
-    print("items", len(items), "vendor npcs", len(used), "mob levels", len(npcs))
+    out = head + ["-- [itemId] = quality digit (9 unknown) followed by the name\n", "FP.ItemNames = {\n"]
+    out += ["[%d]=%s,\n" % (i, q(item_names[i])) for i in sorted(item_names)]
+    out.append("}\n")
+    write("ItemNames.lua", out)
 
-    # Collect all NPCs referenced by drop sources (l<npcID>~<chance>)
-    drop_npcs = set()
-    for line in block(text, "sources"):
-        if ":" not in line:
-            continue
-        _, refs = line.split(":", 1)
-        for r in refs.split(","):
-            m = re.fullmatch(r"l(\d+)(?:~(\d*)b?)?", r)
-            if m:
-                drop_npcs.add(int(m.group(1)))
+    used = sorted(set(n for l in v_items.values() for n in l))
+    out = head + ["FP.VendorData = {\nitems = {\n"]
+    out += ["[%d]=%s,\n" % (i, q(",".join(map(str, v_items[i])))) for i in sorted(v_items)]
+    out.append("},\nnames = {\n")
+    out += ["[%d]=%s,\n" % (i, q(v_names[i])) for i in sorted(v_items)]
+    out.append("},\nnpcs = {\n")
+    out += ["[%d]=%s,\n" % (n, q(v_npcs[n])) for n in used if n in v_npcs]
+    out.append("},\n}\n")
+    write("VendorData.lua", out)
 
-    # Export static spawn coordinates and names for every drop NPC that has spots
-    sd = [
-        header,
-        "local _, FP = ...\n",
-        "-- [npcId] = \"name|map:xyxy;map:xyxy\" (same base64 per-mille format as VendorData)\n",
-        "FP.SpawnData = {\n",
-    ]
-    spawn_count = 0
-    for n in sorted(drop_npcs):
-        if n in npcs and npcs[n][4]:
-            name, _, _, _, spots = npcs[n]
-            sd.append("[%d]=%s,\n" % (n, q("|".join([name, spots]))))
-            spawn_count += 1
-    sd.append("}\n")
-    with open(os.path.join(ROOT, "Data", "SpawnData.lua"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("".join(sd))
-    print("spawn npcs", spawn_count)
+    print("ForeverDB build", fdb_build, "| Item Finder build", if_build)
+    print("base: drop pairs %d, spawn npcs %d, levels %d, item names %d, vendors %d" % base)
+    print("name/boss/quest drops merged:", stats)
+    print("recipes %d for %d items | gather added %s | market prices per region %s" % (recipes + (gather, market)))
+    print("now: drop pairs %d (items %d), spawn npcs %d, levels %d, item names %d, vendor items %d, vendors %d (+%d new)"
+          % (len(prio), len(items_out), kept, len(levels), len(item_names), len(v_items), len(used), new_vendors))
+
 
 main()

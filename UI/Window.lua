@@ -1,8 +1,7 @@
 local ADDON, FP = ...
 
 -- The main window ("Advisor"): the frame, the farm page and the Settings page, and the public functions other
--- files call (UI.Toggle, UI.ShowItem, UI.ShowSession, UI.ShowSettings). The farm widgets live
--- in UI\Search, UI\Filters, UI\Results and UI\Preview; the shared state is in UI\State.
+-- files call (UI.Toggle, UI.ShowItem, UI.ShowSession, UI.ShowSettings, UI.ShowDiscovery, UI.ShowShoppingList).
 local UI, L, W = FP.UI, FP.Layout, FP.Widgets
 local Data, Planner, Jobs = FP.Data, FP.Planner, FP.Jobs
 local state, S, ANYWHERE = UI.state, UI.search, UI.ANYWHERE
@@ -15,8 +14,6 @@ local function header(f, text, x)
   h:SetText(text)
 end
 
--- The farm tab has no page of its own: its widgets are children and regions of the window. Everything the farm builders
--- create is collected here, so that another tab can hide it and the farm tab can bring it back as it was.
 local farmWidgets, wasShown, farmShown = {}, {}, true
 
 local function snapshot(f)
@@ -50,13 +47,11 @@ local function setFarmShown(show)
   end
 end
 
--- Called after the farm logic redraws: nothing of the farm tab may show while another tab is open.
 function UI.KeepFarmHidden()
   if farmShown then return end
   for _, o in ipairs(farmWidgets) do o:Hide() end
 end
 
--- A spinner and what is being worked on, while any background job runs.
 local function buildBusyIndicator(f)
   f.busy = FP.Spinner.Create(f, 18)
   f.busy:SetPoint("TOPLEFT", L.BUSY_X, -(L.HEADER_H - 23))
@@ -78,7 +73,6 @@ local function buildBusyIndicator(f)
   end)
 end
 
--- The Settings page is a panel that covers the farm widgets; opening it hides them.
 local function buildPages(f)
   f.settings = FP.Settings.Create(f)
   f.selectTab = function(which)
@@ -88,7 +82,6 @@ local function buildPages(f)
   end
 end
 
--- History, settings and close: three equal icon buttons in a row at the top-right, centred on the header strip.
 local function buildCornerButtons(f)
   local size, gap = L.CORNER_BTN, L.CORNER_GAP
   local y = -(L.HEADER_H - size) / 2
@@ -100,16 +93,35 @@ local function buildCornerButtons(f)
   end, "Settings: route display on the minimap, map areas, navigation and general options.", "TOPRIGHT")
   local history = W.IconButton(f, "History", size, -(L.CORNER_MARGIN + 2 * (size + gap)), y, function() FP.History.Toggle() end,
     "Session history: your saved farming sessions with time, drops, xp and gold, and the rate per hour. Also /farm history.", "TOPRIGHT")
-  for _, b in ipairs({ close, gear, history }) do b:SetFrameLevel(level) end
+
+  -- Discovery & Shopping List quick-launch buttons in the top header bar
+  local btnGold = W.NewButton(f)
+  btnGold:SetSize(74, 20)
+  btnGold:SetPoint("TOPRIGHT", f, "TOPRIGHT", -(L.CORNER_MARGIN + 3 * (size + gap) + 8), y - 2)
+  btnGold:SetText("Best Gold/h")
+  btnGold:SetScript("OnClick", function() UI.ShowDiscovery("gold") end)
+
+  local btnXP = W.NewButton(f)
+  btnXP:SetSize(68, 20)
+  btnXP:SetPoint("RIGHT", btnGold, "LEFT", -4, 0)
+  btnXP:SetText("Best XP/h")
+  btnXP:SetScript("OnClick", function() UI.ShowDiscovery("xp") end)
+
+  local btnShop = W.NewButton(f)
+  btnShop:SetSize(82, 20)
+  btnShop:SetPoint("RIGHT", btnXP, "LEFT", -4, 0)
+  btnShop:SetText("Shopping List")
+  btnShop:SetScript("OnClick", function() UI.ShowShoppingList() end)
+
+  f.goldDiscoverBtn, f.xpDiscoverBtn, f.shopDiscoverBtn = btnGold, btnXP, btnShop
+  for _, b in ipairs({ close, gear, history, btnGold, btnXP, btnShop }) do b:SetFrameLevel(level) end
 end
 
--- What happens when the window opens: refresh the caches now and then, restore the last zone and item.
 local function onShow(f)
   W.BelowWorldMap(f)
   f.itemSearch:ClearFocus()
   f.zoneSearch:ClearFocus()
   UI.HideDropdown()
-  -- the caches stay valid for a couple of minutes; reopening is instant
   if not UI.lastReset or GetTime() - UI.lastReset > 120 then
     UI.lastReset = GetTime()
     Data.ResetCache()
@@ -118,7 +130,7 @@ local function onShow(f)
   S.zones = Data.GetZones()
   table.insert(S.zones, 1, ANYWHERE)
   if #S.zones <= 1 then
-    UI.Chat("no zones found. LootInsight must be installed and enabled (it provides the spawn data); run /farm debug for details.")
+    UI.Chat("no zones found. Ensure Data\\SpawnData.lua is populated; run /farm debug for details.")
   end
   local want = state.zone and state.zone.id or db().lastZone
   if want then
@@ -139,7 +151,6 @@ local function onShow(f)
   UI.SetZoneText(state.zone)
   UI.HideDropdown()
   UI.RenderDetails()
-  -- anything the client delivers late (focus, text events) must not leave a drop-down open on a fresh window
   FP.Compat.After(0, function()
     if f:IsShown() and not f.itemSearch:HasFocus() and not f.zoneSearch:HasFocus() then UI.HideDropdown() end
   end)
@@ -150,7 +161,7 @@ local function build()
   UI.frame = f
   f:SetSize(L.WIDTH, L.HEIGHT)
   f:SetPoint("CENTER")
-  W.BelowWorldMap(f)   -- the world map always opens on top of this window
+  W.BelowWorldMap(f)
   f:SetFrameLevel(200)
   f:SetToplevel(true)
   f:SetMovable(true)
@@ -158,7 +169,6 @@ local function build()
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", function(self) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  -- one solid colour for the whole window; the Settings page uses exactly the same
   local solid = f:CreateTexture(nil, "BACKGROUND")
   solid:SetAllPoints()
   solid:SetColorTexture(L.PAGE_BG[1], L.PAGE_BG[2], L.PAGE_BG[3], 0.9)
@@ -189,7 +199,6 @@ local function build()
   end)
   f:SetScript("OnShow", function() onShow(f) end)
 
-  -- restore the saved choices
   local d = db()
   state.radiusIdx = d.radiusIdx or 2
   state.filter = d.filter or {}
@@ -205,7 +214,6 @@ local function ensureFrame()
   if UI.frame then return true end
   local ok, err = pcall(build)
   if not ok then
-    -- a half-built window would show up empty next time: throw it away and say why
     if UI.frame then UI.frame:Hide() end
     UI.frame = nil
     UI.Chat("the window could not be built: " .. tostring(err))
@@ -219,13 +227,12 @@ end
 -- ---------------------------------------------------------------------------
 function UI.Toggle()
   if not Data.IsAvailable() then
-    UI.Chat("LootInsight not found: drop areas are unavailable, only vendor search works. Install LootInsight for drops.")
+    UI.Chat("No spawn database found: drop areas are unavailable, only vendor search works.")
   end
   if not ensureFrame() then return end
   if UI.frame:IsShown() then UI.frame:Hide() else UI.frame:Show() end
 end
 
--- Shows a saved session in the main view: its zone and item, and the area where it happened (first button).
 function UI.ShowSession(s)
   if not ensureFrame() then return end
   local f = UI.frame
@@ -260,21 +267,18 @@ function UI.ShowSession(s)
   end
 end
 
--- Shows the session and navigates to where it happened.
 function UI.NavigateSession(s)
   if not s.area then return end
   UI.ShowSession(s)
   UI.StartNavigation()
 end
 
--- Opens the settings page.
 function UI.ShowSettings()
   if not ensureFrame() then return end
   UI.frame:Show()
   UI.frame.selectTab("settings")
 end
 
--- Opens the window on one item, searching the whole world ("Anywhere").
 function UI.ShowItem(item)
   if not ensureFrame() then return end
   local f = UI.frame
@@ -290,4 +294,58 @@ function UI.ShowItem(item)
     f:Show()
   end
   if not state.item or state.item.id ~= item.id then UI.SelectItem(item) end
+end
+
+-- Step 4: Discovery Mode ("Best Gold/Hour" or "Best XP/Hour")
+function UI.ShowDiscovery(mode)
+  if not ensureFrame() then return end
+  local f = UI.frame
+  if not f:IsShown() then f:Show() end
+  f.selectTab("farm")
+  state.zone = ANYWHERE
+  UI.SetZoneText(ANYWHERE)
+  local label = mode == "xp" and "Best XP / Hour" or "Best Gold / Hour"
+  state.item = { id = 0, name = label }
+  UI.SetItemText(label)
+  UI.HideDropdown()
+
+  local radius = Planner.RADII[state.radiusIdx].value
+  Jobs.Run(function()
+    local res = mode == "xp"
+      and Planner.DiscoverXP(FP.Compat.PlayerLevel(), radius, state.filter)
+      or Planner.DiscoverGold(FP.Compat.PlayerLevel(), radius, state.filter)
+    state.result = res
+    state.areaIdx = 1
+    if UI.RefreshResults then UI.RefreshResults() end
+    UI.RenderDetails()
+    UI.PushToMap()
+  end, "Scanning " .. label .. "...")
+end
+
+-- Step 3/4: Multi-item Shopping List overlapping areas
+function UI.ShowShoppingList()
+  if not ensureFrame() then return end
+  local needs = FP.Plan and FP.Plan.Needs(true) or {}
+  if #needs == 0 then
+    UI.Chat("Your shopping list is empty. Use /farm need <count> <item> or click 'Farm Mats' in a profession window.")
+    return
+  end
+  local f = UI.frame
+  if not f:IsShown() then f:Show() end
+  f.selectTab("farm")
+  state.zone = ANYWHERE
+  UI.SetZoneText(ANYWHERE)
+  state.item = { id = 0, name = string.format("Shopping List (%d items)", #needs) }
+  UI.SetItemText(state.item.name)
+  UI.HideDropdown()
+
+  local radius = Planner.RADII[state.radiusIdx].value
+  Jobs.Run(function()
+    local res = Planner.FindShoppingAreas(radius, state.filter)
+    state.result = res
+    state.areaIdx = 1
+    if UI.RefreshResults then UI.RefreshResults() end
+    UI.RenderDetails()
+    UI.PushToMap()
+  end, "Finding overlapping shopping list areas...")
 end

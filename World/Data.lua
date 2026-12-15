@@ -89,8 +89,12 @@ end
 local staticIndex
 local function getStatic()
   if staticIndex ~= nil then return staticIndex or nil end
-  if not (FP.SpawnData and FP.Vendors and FP.Vendors.DecodeSpots) then
+  if not FP.SpawnData then
     staticIndex = false
+    return nil
+  end
+  -- World/Vendors.lua loads after World/Data.lua in .toc; wait until DecodeSpots is available
+  if not (FP.Vendors and FP.Vendors.DecodeSpots) then
     return nil
   end
 
@@ -160,7 +164,7 @@ Data.cacheVersion = 0
 local allCache
 
 function Data.ResetCache()
-  seedCache, staticIndex = nil, nil
+  seedCache, staticIndex, allCache = nil, nil, nil
   spawnCache, itemCache, mobCache = {}, {}, {}
   Data.cacheVersion = Data.cacheVersion + 1
 end
@@ -394,10 +398,31 @@ local function shipped(npc)
   return c
 end
 
+-- Cloth level brackets for world-drop fallback when LootInsight is disabled
+local CLOTH_BANDS = {
+  [2589] = { 1, 20 },   -- Linen Cloth
+  [2592] = { 14, 32 },  -- Wool Cloth
+  [4306] = { 26, 44 },  -- Silk Cloth
+  [4338] = { 38, 54 },  -- Mageweave Cloth
+  [14047] = { 48, 63 }, -- Runecloth
+}
+
+local function staticWorldDrop(npc, itemId)
+  local band = CLOTH_BANDS[itemId]
+  if not band then return false end
+  local mob = Data.GetMobInfo(npc)
+  if mob.ctype ~= "Humanoid" and mob.ctype ~= "Undead" then return false end
+  local lv = mob.level
+  return lv ~= nil and lv >= band[1] and lv <= band[2]
+end
+
 function Data.NpcDrops(npc, itemId)
   if shipped(npc).hits[itemId] then return true end
   local ST = getStatic()
-  if ST and ST.npcItems[npc] and ST.npcItems[npc][itemId] then return true end
+  if ST then
+    if ST.npcItems[npc] and ST.npcItems[npc][itemId] then return true end
+    if ST.npcSpots[npc] and staticWorldDrop(npc, itemId) then return true end
+  end
   local S = seed()
   if S and S.GetNpcItems then
     local set = S.GetNpcItems(npc)
@@ -488,8 +513,15 @@ end
 
 local function collectItems(set, npc)
   local ST = getStatic()
-  if ST and ST.npcItems[npc] then
-    for id in pairs(ST.npcItems[npc]) do set[id] = true end
+  if ST then
+    if ST.npcItems[npc] then
+      for id in pairs(ST.npcItems[npc]) do set[id] = true end
+    end
+    if ST.npcSpots[npc] then
+      for clothId in pairs(CLOTH_BANDS) do
+        if staticWorldDrop(npc, clothId) then set[clothId] = true end
+      end
+    end
   end
   local S = seed()
   if S and S.GetNpcItems then
@@ -502,19 +534,21 @@ local function collectItems(set, npc)
   end
 end
 
--- Item categories for the picker: herb / ore / skin (gathering) and vendor.
+-- Item categories for the picker: herb / ore / skin (gathering), vendor, shopping list, fav, recent.
 Data.CATEGORIES = {
   { key = nil, text = "All sources" },
   { key = "herb", text = "Herbs" },
   { key = "ore", text = "Ore / mining" },
   { key = "skin", text = "Skinning" },
   { key = "vendor", text = "Vendor-sold" },
+  { key = "shop", text = "Shopping list" },
   { key = "fav", text = "Favourites" },
   { key = "recent", text = "Recent" },
 }
 
 function Data.InCategory(itemId, key)
   if not key then return true end
+  if key == "shop" then return FP.Plan and FP.Plan.NeedTarget(itemId) ~= nil end
   if key == "fav" then return FP.Plan.IsFavorite(itemId) end
   if key == "recent" then return FP.Plan.IsRecent(itemId) end
   if key == "vendor" then
@@ -549,7 +583,7 @@ function Data.GetZoneItems(mapId, filter)
   return list
 end
 
--- Every item the addon knows a source for: LootInsight's seed, your own loot, and vendor stock.
+-- Every item the addon knows a source for: static data, LootInsight's seed, your own loot, and vendor stock.
 function Data.GetAllItems()
   if allCache then return allCache end
   local J = FP.Jobs

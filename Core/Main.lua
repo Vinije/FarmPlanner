@@ -9,6 +9,12 @@ SlashCmdList["FARMPLANNER"] = function(raw)
   local msg = raw:lower()
   if msg == "" or msg == "show" then
     FP.UI.Toggle()
+  elseif msg == "gold" then
+    FP.UI.ShowDiscovery("gold")
+  elseif msg == "xp" then
+    FP.UI.ShowDiscovery("xp")
+  elseif msg == "shop" or msg == "shopping" then
+    FP.UI.ShowShoppingList()
   elseif FP.Plan.Slash(raw) then
     return
   elseif msg == "clear" then
@@ -16,12 +22,11 @@ SlashCmdList["FARMPLANNER"] = function(raw)
     DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. "map marks and waypoint cleared.")
   elseif msg == "debug" then
     local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
-    local loaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("LootInsight")
-    say("LootInsight loaded: " .. tostring(loaded) .. ", data available: " .. tostring(FP.Data.IsAvailable()))
+    say("data available: " .. tostring(FP.Data.IsAvailable()))
     local ok, zones = pcall(FP.Data.GetZones)
     say("zones: " .. (ok and #zones or ("error: " .. tostring(zones))))
     say("vendor data: " .. tostring(FP.VendorData ~= nil) .. ", gather data: " .. tostring(FP.GatherData ~= nil)
-      .. ", drop data: " .. tostring(FP.DropData ~= nil))
+      .. ", drop data: " .. tostring(FP.DropData ~= nil) .. ", spawn data: " .. tostring(FP.SpawnData ~= nil))
   elseif msg == "where" then
     local m, x, y = FP.Vendors.PlayerPosition()
     if not m then
@@ -50,8 +55,8 @@ SlashCmdList["FARMPLANNER"] = function(raw)
     FP.Session.PrintHistory(5)
   elseif msg == "help" then
     local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
-    say("/farm  open the window;  /farm <item name or link>  search an item worldwide;  /farm go <item>  navigate to the best spot;  /farm start  start a session now")
-    say("/farm minimap  route display settings;  /farm nav  which navigation addon is used;  /farm fav <item>, /farm recent, /farm tooltip, /farm hud, /farm stop, /farm history, /farm clear, /farm export (save your recorded drops to share)")
+    say("/farm  open the window;  /farm <item>  search an item;  /farm go <item>  navigate to best spot;  /farm gold | xp | shop  discovery & shopping list")
+    say("/farm need <qty> <item>, /farm craft <qty> <item>, /farm list, /farm start, /farm minimap, /farm nav, /farm fav <item>, /farm hud, /farm stop, /farm history, /farm clear, /farm export")
   else
     FP.Plan.Search(raw)
   end
@@ -71,7 +76,6 @@ loader:SetScript("OnEvent", function(self, _, name)
   FP.DB.Get()
   self:UnregisterEvent("ADDON_LOADED")
 
-  -- Build the big lookup tables in small slices shortly after login, so the first /farm is instant.
   if C_Timer and C_Timer.After then
     C_Timer.After(10, function()
       FP.Jobs.Run(function()
@@ -88,11 +92,10 @@ loader:SetScript("OnEvent", function(self, _, name)
     end)
   end
 
-  -- A LibDBIcon button is what One For All collects into its minimap list.
   local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
   local icon = LibStub and LibStub("LibDBIcon-1.0", true)
   if ldb and icon then
-    local obj = ldb:NewDataObject("FarmPlanner", {   -- the key stays: it names the saved minimap position
+    local obj = ldb:NewDataObject("FarmPlanner", {
       type = "launcher",
       text = FP.NAME,
       icon = "Interface\\AddOns\\FarmPlanner\\Media\\MinimapLogo.tga",

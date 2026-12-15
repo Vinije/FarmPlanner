@@ -21,10 +21,18 @@ end
 
 -- Estimated yield, route and warnings for a drop or gather area.
 local function efficiencyLines(state, a)
-  local lines = {
-    string.format("Estimated yield: |cff40ff40~%.0f per hour|r (about %.0f kills/h, %d spawns in the area)",
-      a.perHour or 0, a.killsPerHour or 0, a.spawns or 0),
-  }
+  local yieldText
+  if a.discoverMode == "gold" then
+    yieldText = string.format("Estimated gold: |cffffd700%s per hour|r (about %.0f kills/h, %d spawns in the area)",
+      FP.Session.FormatMoney(a.goldPerHour or 0), a.killsPerHour or 0, a.spawns or 0)
+  elseif a.discoverMode == "xp" then
+    yieldText = string.format("Estimated XP: |cff40c0ff~%.0f XP per hour|r (about %.0f kills/h, %d spawns in the area)",
+      a.xpPerHour or 0, a.killsPerHour or 0, a.spawns or 0)
+  else
+    yieldText = string.format("Estimated yield: |cff40ff40~%.0f per hour|r (about %.0f kills/h, %d spawns in the area)",
+      a.perHour or 0, a.killsPerHour or 0, a.spawns or 0)
+  end
+  local lines = { yieldText }
   local measured, n = Planner.Measured(state.item and state.item.id, a.mapId)
   if measured then
     lines[#lines + 1] = string.format("|cff40c0ffYou measured ~%.0f/h here|r (%d session%s)", measured, n, n == 1 and "" or "s")
@@ -41,14 +49,19 @@ end
 
 local function dropLines(state, a)
   local lines = efficiencyLines(state, a)
-  local more = {
-    string.format("Chance per kill in this area: |cff40ff40%s|r", F.Chance(a.chance)),
-    string.format("%d spawn points, about |cffffffff%.1f|r drops if each is killed once", a.spawns, a.score),
-    a.trusted and "|cff9d9d9dBased on kills recorded by LootInsight.|r"
-      or "|cffff8040Estimate only - few or no recorded kills yet.|r",
-    "",
-    "|cffffd100Mobs here:|r",
-  }
+  local sourceNote = a.trusted and "|cff9d9d9dBased on your recorded kills.|r"
+    or (a.hasDatabase and "|cff9d9d9dBased on built-in database drop rates.|r"
+    or "|cffff8040Estimate only - few or no recorded kills yet.|r")
+  local more = {}
+  if not a.discoverMode then
+    more[#more + 1] = string.format("Chance per kill in this area: |cff40ff40%s|r", F.Chance(a.chance))
+    more[#more + 1] = string.format("%d spawn points, about |cffffffff%.1f|r drops if each is killed once", a.spawns, a.score)
+  else
+    more[#more + 1] = string.format("%d spawn points in this grinding circuit", a.spawns)
+  end
+  more[#more + 1] = sourceNote
+  more[#more + 1] = ""
+  more[#more + 1] = "|cffffd100Mobs here:|r"
   for _, l in ipairs(more) do lines[#lines + 1] = l end
   for i = 1, math.min(#a.npcs, 4) do
     local n = a.npcs[i]
@@ -57,15 +70,20 @@ local function dropLines(state, a)
     if n.ctype then tags[#tags + 1] = n.ctype end
     if n.caster then tags[#tags + 1] = "caster" elseif n.ranged then tags[#tags + 1] = "ranged" end
     local pct
-    if n.basis == "unverified" then
+    if a.discoverMode == "gold" then
+      pct = string.format("~%s/kill", FP.Session.FormatMoney(n.p * 10000))
+    elseif a.discoverMode == "xp" then
+      pct = string.format("~%.0f XP/kill", n.p)
+    elseif n.basis == "unverified" then
       pct = "|cffff8040unverified, likely a world drop|r"
     elseif n.basis == "database" then
       pct = "~" .. F.Chance(n.p) .. " |cff9d9d9d(database)|r"
     else
       pct = F.Chance(n.p)
     end
-    lines[#lines + 1] = string.format("%s x%d  %s |cff9d9d9d(%d/%d)|r\n   |cff7f9fbf%s|r",
-      n.name, n.count, pct, n.hits, n.kills, table.concat(tags, ", "))
+    local countTag = n.kills > 0 and string.format(" |cff9d9d9d(%d/%d)|r", n.hits, n.kills) or ""
+    lines[#lines + 1] = string.format("%s x%d  %s%s\n   |cff7f9fbf%s|r",
+      n.name, n.count, pct, countTag, table.concat(tags, ", "))
   end
   if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
   return lines
@@ -87,7 +105,7 @@ local function gatherLines(state, a)
   end
   if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
   lines[#lines + 1] = ""
-  lines[#lines + 1] = "|cff9d9d9dNode positions come from Forever Item Finder data.|r"
+  lines[#lines + 1] = "|cff9d9d9dNode positions come from the bundled data.|r"
   return lines
 end
 
@@ -109,8 +127,6 @@ local function sessionLines(a)
   }
 end
 
--- The built-in planner's way to an area: { lines, total } or nil. Only used while no pathfinding addon guides you: it works
--- from straight lines between known points, so it cannot know about walkable paths.
 local function plan(a, force)
   if (FP.Nav.Precise() and not force) or not a.mapId then return nil end
   local ok, res, why = pcall(FP.Travel.Plan, { name = "the area", m = a.mapId, x = a.tx or a.x, y = a.ty or a.y })
@@ -118,15 +134,12 @@ local function plan(a, force)
   return nil, tostring(ok and why or res)
 end
 
--- One short line in the normal details: how long the way is.
 local function wayLine(a)
   local res = plan(a)
   if not res then return nil end
   return { "", string.format("Fastest way there: about |cffffffff%s|r  |cff9d9d9d(press Navigate for the steps)|r", FP.Travel.FormatTime(res.best.total)) }
 end
 
--- The text of the session window while navigating to a point of the world map: who guides you and, when this addon is the
--- guide, the suggested steps (compact).
 function D.PointNavText(target)
   local N = FP.Nav
   local lines = {
@@ -156,7 +169,6 @@ function D.PointNavText(target)
   return table.concat(lines, "\n")
 end
 
--- The panel while navigating: who guides you, and the suggested steps when this addon is the guide.
 function D.NavText(state, a)
   local N = FP.Nav
   local item = state.item
@@ -192,8 +204,8 @@ function D.NavText(state, a)
   return table.concat(lines, "\n")
 end
 
--- A short written recommendation for the selected item.
 local function suggestionLines(state, a)
+  if a and a.discoverMode then return {} end
   local lines = { "", "|cffffd100Suggestion|r" }
   if a and a.kind == "drop" or (a and not a.kind) then
     local lo, hi = Planner.LevelRange(a)
@@ -202,8 +214,8 @@ local function suggestionLines(state, a)
     lines[#lines + 1] = "Nodes do not scale with level; go there when the area is safe for you."
   end
   local radius = Planner.RADII[state.radiusIdx].value
-  local best = state.item and Planner.SuggestCached(state.item.id, radius)
-  if state.item and best == nil then
+  local best = state.item and state.item.id and state.item.id > 0 and Planner.SuggestCached(state.item.id, radius)
+  if state.item and state.item.id and state.item.id > 0 and best == nil then
     lines[#lines + 1] = "|cff9d9d9dLooking for the best drop spot...|r"
   elseif best then
     local top = best.area.npcs[1]
@@ -213,7 +225,6 @@ local function suggestionLines(state, a)
   return lines
 end
 
--- The line above the details: what is being looked at.
 function D.Summary(state)
   local zoneName = state.zone and state.zone.name or "-"
   local itemName = state.item and state.item.name or nil
@@ -227,7 +238,6 @@ function D.Summary(state)
   return string.format("|cffffd100%s|r in |cffffd100%s|r", itemName, zoneName)
 end
 
--- The full text of the details panel for the selected area `a` (nil when there is none).
 function D.Text(state, a)
   if not (state.item and state.item.name) then return "" end
   local anywhere = state.zone ~= nil and state.zone.id == 0
@@ -246,7 +256,7 @@ function D.Text(state, a)
   else lines = dropLines(state, a) end
   for _, l in ipairs(wayLine(a) or {}) do lines[#lines + 1] = l end
   for _, l in ipairs(suggestionLines(state, a)) do lines[#lines + 1] = l end
-  if a.kind ~= "vendor" then
+  if a.kind ~= "vendor" and not a.discoverMode and state.item.id and state.item.id > 0 then
     lines[#lines + 1] = ""
     for _, l in ipairs(FP.Plan.CompareLines(state.item.id, a)) do lines[#lines + 1] = l end
   end
