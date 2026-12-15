@@ -11,18 +11,19 @@ FP.Layout = {
   SEARCH_Y = -86,
   ZONE_X = 12, ZONE_W = 196,
   ITEM_X = 210, ITEM_W = 330,
-  CAT_X = 548, CAT_Y = -85, CAT_W = 110,
+  CAT_X = 678, CAT_Y = -85, CAT_W = 110,
+  MODE_X = 548, MODE_Y = -85, MODE_W = 124,
   DROPDOWN_Y = -110, ZONE_DROP_W = 200, ITEM_DROP_W = 340, DROP_H = 262,
   ITEM_DROP_X = 214, ZONE_DROP_X = 12,
-  MAP_Y = -116, MAP_W = 792, MAP_H = 386,
-  AREA_BTN_X = 14, AREA_BTN_Y = -520, AREA_BTN_W = 196, AREA_BTN_H = 38, AREA_BTN_COL = 199, AREA_BTN_ROW = 41, AREA_BTN_COLS = 4, AREA_BTN_COUNT = 12,
+  MAP_Y = -116, MAP_W = 792, MAP_H = 440,
+  AREA_BTN_X = 14, AREA_BTN_Y = -576, AREA_BTN_W = 196, AREA_BTN_H = 38, AREA_BTN_COL = 199, AREA_BTN_ROW = 41, AREA_BTN_COLS = 4, AREA_BTN_COUNT = 4,
   ACTION_Y = -644,
 
   -- right column: summary, filters, details, bottom buttons
   RIGHT = 830,
-  SUMMARY_Y = -90,
+  SUMMARY_Y = -94,
   FILTER_Y = -126,
-  DETAILS_Y = -214, DETAILS_W = 300, DETAILS_H = 420,
+  DETAILS_Y = -214, DETAILS_Y_LISTS = -150, DETAILS_W = 300, DETAILS_H = 420,
   BOTTOM_BTN_Y = 16, MAIN_BTN = 44, MAIN_BTN_GAP = 16,   -- Navigate and Show on map, centred at the bottom of the side column
   FAV_SIZE = 30,
 
@@ -34,8 +35,8 @@ FP.Layout = {
   HEADER_Y = -72,
 
   -- the boxes that separate the sections of the farm tab (x, y, width, height)
-  SECTION_FIND = { x = 8, y = -68, w = 808, h = 440 },
-  SECTION_RESULTS = { x = 8, y = -512, w = 808, h = 160 },
+  SECTION_FIND = { x = 8, y = -68, w = 808, h = 504 },
+  SECTION_RESULTS = { x = 8, y = -572, w = 808, h = 100 },
   SECTION_SIDE = { x = 822, y = -68, w = 316, h = 604 },
   DIVIDER_Y = -210,
 }

@@ -1,4 +1,7 @@
 package-as: FarmPlanner
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
 
 ignore:
   - .vscode
@@ -9,9 +12,6 @@ ignore:
   - RELEASING.md
   - .github
   - .gitignore
-
-required-dependencies:
-  - lootinsight-forever
 
 optional-dependencies:
   - shortest-path-forever

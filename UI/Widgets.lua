@@ -94,7 +94,7 @@ end
 function W.Tip(widget, text)
   widget:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(text, 1, 1, 1, 1, true)
+    GameTooltip:SetText(type(text) == "function" and text() or text, 1, 1, 1, 1, true)
     GameTooltip:Show()
   end)
   widget:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -239,8 +239,12 @@ function W.Card(parent, x, y, width, height, onClick)
   if hl then hl:SetAlpha(0.08) end
   b.icon = b:CreateTexture(nil, "ARTWORK")
   b.icon:SetSize(height - 2, height - 2)
-  b.icon:SetPoint("LEFT", 6, 0)
+  b.icon:SetPoint("LEFT", 24, 0)
   b.icon:SetTexture(W.ICON_PATH .. "Destination.tga")
+  -- the number of the result, as on the map markers
+  b.num = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  b.num:SetPoint("LEFT", 8, 0)
+  b.num:SetWidth(16)
   b.title = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   b.title:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 5, -2)
   b.title:SetPoint("RIGHT", -4, 0)
@@ -252,15 +256,23 @@ function W.Card(parent, x, y, width, height, onClick)
   b.sub:SetJustifyH("LEFT")
   b.sub:SetWordWrap(false)
   b:SetScript("OnClick", onClick)
+  -- the colour of the frame and the number follow the area colour on the map; gold until one is set
+  b.color = { 1, 0.82, 0 }
   function b:SetSelected(selected)
     self.selected = selected
+    local c = self.color
     if selected then
-      self.bg:SetColorTexture(0.2, 0.17, 0.08, 1)
-      self.edge:SetColorTexture(1, 0.82, 0, 1)
+      self.bg:SetColorTexture(c[1] * 0.2, c[2] * 0.2, c[3] * 0.2, 1)
+      self.edge:SetColorTexture(c[1], c[2], c[3], 1)
     else
       self.bg:SetColorTexture(0.1, 0.11, 0.14, 1)
-      self.edge:SetColorTexture(0.3, 0.26, 0.15, 1)
+      self.edge:SetColorTexture(c[1] * 0.4, c[2] * 0.4, c[3] * 0.4, 1)
     end
+    self.num:SetTextColor(c[1], c[2], c[3])
+  end
+  function b:SetAreaColor(r, g, bl)
+    self.color = { r, g, bl }
+    self:SetSelected(self.selected)
   end
   b:SetSelected(false)
   return b
@@ -327,6 +339,7 @@ function W.Check(parent, x, y, text, tooltip, onClick)
   local label = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   label:SetPoint("LEFT", cb, "RIGHT", 2, 0)
   label:SetText(text)
+  cb.label = label
   cb:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
   if tooltip then W.Tip(cb, tooltip) end
   return cb

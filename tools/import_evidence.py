@@ -24,7 +24,9 @@ HEADER = "FPX1"
 
 
 def find_saved_variables():
-    found = glob.glob(os.path.join(WOW, "_forever_", "WTF", "Account", "*", "SavedVariables", "FarmPlannerDB.lua"))
+    found = []
+    for name in ("FarmPlanner.lua", "FarmPlannerDB.lua"):  # WoW names the file after the addon
+        found += glob.glob(os.path.join(WOW, "_forever_", "WTF", "Account", "*", "SavedVariables", name))
     return max(found, key=os.path.getmtime) if found else None
 
 
@@ -85,6 +87,25 @@ def write(total):
     print("Data/Evidence.lua: %d mobs, %d drop records" % (len(total), drops))
 
 
+def refresh(src=None, name="local"):
+    """Imports the newest /farm export found in the saved variables (when there is one) and rebuilds Evidence.lua."""
+    os.makedirs(EVIDENCE_DIR, exist_ok=True)
+    src = src or find_saved_variables()
+    if src and os.path.isfile(src):
+        try:
+            export = read_export(src)
+            parse(export)   # fails early on a damaged export
+        except (SystemExit, ValueError) as e:
+            print("no usable /farm export in %s (%s); keeping the evidence already stored" % (src, e))
+        else:
+            with open(os.path.join(EVIDENCE_DIR, name + ".txt"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(export + "\n")
+            print("imported %s as tools/evidence/%s.txt" % (src, name))
+    else:
+        print("no FarmPlannerDB.lua found; keeping the evidence already stored")
+    write(merge(sorted(glob.glob(os.path.join(EVIDENCE_DIR, "*.txt")))))
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != "--rebuild"]
     os.makedirs(EVIDENCE_DIR, exist_ok=True)
@@ -101,4 +122,5 @@ def main():
     write(merge(sorted(glob.glob(os.path.join(EVIDENCE_DIR, "*.txt")))))
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -110,5 +110,86 @@ test("vendor stock is recorded: confirmed first, sold-out ranked last, nobody hi
   eq(rows[#rows].npc.id, a, "the vendor seen without it is last")
   FP.DB.Get().vendorStock = nil
 end)
+
+test("standalone static spawns work when LootInsight is not installed", function()
+  local savedUI, savedSpawns, savedSpawnData, savedDropData, savedNames =
+    _G.LootTooltipRetailUI, _G.LootTooltipRetailSpawns, FP.SpawnData, FP.DropData, FP.ItemNames
+
+  _G.LootTooltipRetailUI = nil
+  _G.LootTooltipRetailSpawns = nil
+  FP.SpawnData = { [888001] = "Static Test Wolf|" .. ZONE["Westfall"] .. ":H0H0HAH0HKH0H0HAHAHAHKHA" }
+  FP.DropData = { items = { [999888] = "888001~2500" }, world = {} }
+  FP.ItemNames = { [999888] = "1Static Test Pelt" }
+  Data.ResetCache()
+
+  ok(Data.IsAvailable(), "Data is available without LootInsight")
+  local spawns = Data.GetSpawns(ZONE["Westfall"])
+  ok(spawns[888001] and #spawns[888001] == 6, "static spawns decoded")
+  near(spawns[888001][1].x, 0.5, 0.002)
+  near(spawns[888001][1].y, 0.5, 0.002)
+  eq(Data.GetNpcName(888001), "Static Test Wolf")
+  ok(Data.NpcDrops(888001, 999888), "static drop list linked")
+
+  local res = Planner.Find(ZONE["Westfall"], 999888)
+  ok(#res.areas >= 1, "planner finds a drop area from static data alone")
+
+  _G.LootTooltipRetailUI, _G.LootTooltipRetailSpawns, FP.SpawnData, FP.DropData, FP.ItemNames =
+    savedUI, savedSpawns, savedSpawnData, savedDropData, savedNames
+  Data.ResetCache()
+end)
+
+test("bundled auction prices and recipes feed price, craft cost and the shopping list", function()
+  local savedMarket, savedRecipes, savedList = FP.MarketData, FP.RecipeData, FP.DB and FP.DB.shoppingList
+  FP.MarketData = { eu = { p = { [9001] = 500, [9002] = 100, [9003] = 5 } } }
+  FP.RecipeData = { [9003] = "111|Alchemy|Test Potion|1|10|2|9001:2,9002:1" }
+
+  local p, src = FP.Plan.Price(9001)
+  eq(p, 500)
+  ok(src:find("auction house snapshot", 1, true), "labelled as the bundled snapshot")
+
+  local cost, recipe = FP.Plan.CraftCost(9003)
+  eq(cost, 550)  -- (2 * 500 + 100) copper for 2 potions = 550 each
+  eq(recipe.profession, "Alchemy")
+
+  FP.Plan.ClearNeeds()
+  local _, crafts = FP.Plan.AddRecipeNeeds(9003, 5)
+  eq(crafts, 3)
+  eq(FP.Plan.NeedTarget(9001), 6)
+  eq(FP.Plan.NeedTarget(9002), 3)
+  ok(FP.Plan.AddRecipeNeeds(424242, 1) == nil, "an item nothing crafts adds nothing")
+
+  FP.Plan.ClearNeeds()
+  FP.MarketData, FP.RecipeData = savedMarket, savedRecipes
+end)
+
+test("farm lists: create, name, favourite, search, switch and delete", function()
+  local Plan = FP.Plan
+  local a = Plan.NewList("Alchemy mats")
+  local b = Plan.NewList("Alchemy mats")
+  eq(b.name, "Alchemy mats 2", "a repeated name is numbered")
+  Plan.SetActive(a.id)
+  Plan.AddNeed(4306, 5)
+  eq(Plan.NeedTarget(4306), 5)
+  Plan.SetActive(b.id)
+  eq(Plan.NeedTarget(4306), nil, "each list keeps its own items")
+
+  Plan.RenameList(b.id, "Tailoring")
+  eq(Plan.GetList(b.id).name, "Tailoring")
+  eq(Plan.SearchLists("tailor")[1].id, b.id, "found by name")
+  eq(Plan.SearchLists("silk")[1].id, a.id, "found by an item in it")
+
+  eq(Plan.ToggleListFavorite(b.id), true)
+  eq(Plan.SearchLists("")[1].id, b.id, "favourites come first")
+
+  Plan.SetActive(a.id)
+  Plan.RemoveNeed(4306)
+  eq(Plan.ListSize(a), 0, "an item is removed from the list")
+
+  Plan.DeleteList(a.id)
+  eq(Plan.GetList(a.id), nil)
+  ok(Plan.ActiveList() ~= nil, "a list is active again after the active one was deleted")
+  FP.DB.Get().farmLists, FP.DB.Get().activeList = {}, nil
+end)
+
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

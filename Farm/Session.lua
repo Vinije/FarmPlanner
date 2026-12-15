@@ -81,6 +81,131 @@ function S.SellPrice(itemId)
 end
 
 -- ---------------------------------------------------------------------------
+-- Pit-stop detection (low bag space or low gear durability during a session)
+-- ---------------------------------------------------------------------------
+local LOW_BAG_SLOTS = 2
+local LOW_DURABILITY = 0.20
+
+local function freeBagSlots()
+  local getFree = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+  if not getFree then return nil end
+  local total = 0
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    local free, bagType = getFree(bag)
+    -- bagType == 0 (or nil) is a normal general-purpose bag, ignoring quivers/ammo/herb bags
+    if type(free) == "number" and (not bagType or bagType == 0) then
+      total = total + free
+    end
+  end
+  return total
+end
+
+local function minDurability()
+  if not GetInventoryItemDurability then return nil end
+  local lowest = 1
+  for slot = 1, 18 do
+    local curDur, maxDur = GetInventoryItemDurability(slot)
+    if type(curDur) == "number" and type(maxDur) == "number" and maxDur > 0 then
+      local pct = curDur / maxDur
+      if pct < lowest then lowest = pct end
+    end
+  end
+  return lowest
+end
+
+local function nearestFriendlyVendor()
+  if not (FP.Vendors and FP.VendorData and FP.VendorData.npcs) then return nil end
+  local pm, px, py = FP.Vendors.PlayerPosition()
+  local faction = UnitFactionGroup and UnitFactionGroup("player")
+  local mine = faction == "Alliance" and "a" or (faction == "Horde" and "h" or nil)
+
+  local best
+  for npcId in pairs(FP.VendorData.npcs) do
+    local npc = FP.Vendors.GetNpc(npcId)
+    if npc and #npc.pins > 0 and (not mine or not npc.side or npc.side == mine) then
+      for _, pin in ipairs(npc.pins) do
+        local d
+        if pm then
+          if pin.m == pm then
+            d = FP.Vendors.Distance(pm, px, py, pin.m, pin.x, pin.y)
+              or math.sqrt((pin.x - px) ^ 2 + (pin.y - py) ^ 2) * 1000
+          else
+            d = FP.Vendors.Distance(pm, px, py, pin.m, pin.x, pin.y)
+          end
+        end
+        if d and (not best or d < best.distance) then
+          best = { npc = npc, pin = pin, distance = d }
+        end
+      end
+    end
+  end
+  return best
+end
+
+function S.CheckPitStop()
+  if not cur or cur.state ~= "running" then return end
+  if cur.pitStop and cur.pitStop.phase ~= "ready" then return end
+
+  local slots = freeBagSlots()
+  local dur = minDurability()
+  local lowBags = slots ~= nil and slots <= LOW_BAG_SLOTS
+  local lowGear = dur ~= nil and dur <= LOW_DURABILITY
+
+  if not (lowBags or lowGear) then
+    if cur.pitStop and cur.pitStop.phase == "ready" then
+      cur.pitStop = nil
+      S.RefreshHUD()
+    end
+    return
+  end
+
+  local why = (lowBags and lowGear) and "Bags full & low durability"
+    or (lowBags and (slots == 0 and "Bags full" or string.format("%d bag slot%s left", slots, slots == 1 and "" or "s")))
+    or string.format("Durability %d%%", math.floor(dur * 100 + 0.5))
+
+  local v = (cur.pitStop and cur.pitStop.vendor) or nearestFriendlyVendor()
+  if not v then return end
+
+  local isNew = not cur.pitStop
+  cur.pitStop = { phase = "ready", why = why, vendor = v }
+  if isNew then
+    S.Announce(string.format("%s — nearest vendor: %s (%d yd). Use Pit Stop on the HUD to pause and go.",
+      why, v.npc.name, math.floor(v.distance + 0.5)))
+  end
+  S.RefreshHUD()
+end
+
+function S.StartPitStop()
+  if not (cur and cur.pitStop and cur.pitStop.phase == "ready") then return end
+  local v = cur.pitStop.vendor
+  cur.pitStop.phase = "traveling"
+  S.Pause()
+  if FP.Nav then
+    local dest = { mapId = v.pin.m, x = v.pin.x, y = v.pin.y, tx = v.pin.x, ty = v.pin.y, kind = "vendor", vendor = v.npc }
+    FP.Nav.Go(dest, "Pit stop: " .. v.npc.name)
+  end
+  S.RefreshHUD()
+end
+
+function S.ReturnFromPitStop()
+  if not (cur and cur.pitStop) then return end
+  cur.pitStop.phase = "returning"
+  if FP.Nav and cur.area then
+    local title = string.format("Return to %s farm", cur.itemName or "area")
+    FP.Nav.Go(cur.area, title)
+  end
+  S.StartArrivalWatch()
+  S.RefreshHUD()
+end
+
+function S.OnMerchantClosed()
+  if cur and cur.pitStop and cur.pitStop.phase == "traveling" then
+    cur.pitStop.phase = "returning"
+    S.RefreshHUD()
+  end
+end
+
+-- ---------------------------------------------------------------------------
 -- Session lifecycle
 -- ---------------------------------------------------------------------------
 local function newStats()
@@ -104,7 +229,8 @@ function S.Start()
   cur.wallStart = time and time() or 0
   S.StopArrivalWatch()
   if UnitXP then lastXP, lastXPMax = UnitXP("player"), UnitXPMax("player") end
-  if FP.UI and FP.UI.frame then FP.UI.RenderDetails() end   -- the navigation view of the details ends on arrival
+  S.CheckPitStop()
+  if FP.UI and FP.UI.frame then FP.UI.RenderDetails() end
 end
 
 -- Starts a session at once (the player is already at the area, or wants to count from now).
@@ -131,6 +257,10 @@ end
 function S.Resume()
   if cur and cur.state == "paused" then
     cur.state, cur.startedAt = "running", now()
+    if cur.pitStop and cur.pitStop.phase == "returning" then
+      cur.pitStop = nil
+      S.StopArrivalWatch()
+    end
     if UnitXP then lastXP, lastXPMax = UnitXP("player"), UnitXPMax("player") end
   end
 end
@@ -172,6 +302,7 @@ function S.Stop(silent, keepNav)
   S.StopArrivalWatch()
   cur = nil
   if not keepNav then
+    if FP.Follow then FP.Follow.Stop() end
     if FP.Nav then FP.Nav.Cancel() end
     if FP.Map then FP.Map.ClearWaypoint() end
   end
@@ -204,11 +335,26 @@ function S.OnLoot(msg)
   st.loot[id] = (st.loot[id] or 0) + count
   st.itemValue = st.itemValue + S.SellPrice(id) * count
   if id == cur.itemId then st.target = st.target + count end
+  local targetGoal = FP.Plan and FP.Plan.NeedTarget(id)
+  if targetGoal then
+    local owned = FP.Plan.OwnedCount(id)
+    if owned >= targetGoal and (owned - count) < targetGoal then
+      local name = (id == cur.itemId and cur.itemName) or FP.Data.GetItemInfo(id, true) or ("item " .. id)
+      S.Announce(string.format("Farm list goal reached: %s (%d/%d)! Use /farm list to check remaining items.", name, owned, targetGoal))
+    end
+  end
 end
 
 function S.OnMoney(msg)
   if not cur or cur.state ~= "running" then return end
   cur.stats.money = cur.stats.money + S.ParseMoney(msg)
+end
+
+-- Quest turn-ins announce their XP reward; it is taken off the next XP bar change(s) unless the player wants it.
+local questXP, questXPAt = 0, 0
+function S.OnQuestTurnedIn(xpReward)
+  if type(xpReward) ~= "number" or xpReward <= 0 or db().countQuestXP then return end
+  questXP, questXPAt = xpReward, GetTime and GetTime() or 0
 end
 
 -- Experience is the change of the XP bar; a level-up wraps the bar around.
@@ -217,6 +363,14 @@ function S.OnXP(xp, xpMax)
   if cur and cur.state == "running" then
     local gained = xp - lastXP
     if gained < 0 then gained = (lastXPMax - lastXP) + xp end
+    if questXP > 0 then
+      if (GetTime and GetTime() or 0) - questXPAt <= 10 then
+        local skip = math.min(gained, questXP)
+        gained, questXP = gained - skip, questXP - skip
+      else
+        questXP = 0
+      end
+    end
     if gained > 0 then cur.stats.xp = cur.stats.xp + gained end
   end
   lastXP, lastXPMax = xp, xpMax
@@ -238,9 +392,14 @@ function S.StartArrivalWatch()
   S.StopArrivalWatch()
   if not (C_Timer and C_Timer.NewTicker) then return end
   ticker = C_Timer.NewTicker(ARRIVAL_POLL, function()
-    if cur and cur.state == "pending" and S.HasArrived(cur.area) then
+    if not cur then return end
+    if cur.state == "pending" and S.HasArrived(cur.area) then
       S.Start()
       S.Announce("arrived, timer started.")
+    elseif cur.state == "paused" and cur.pitStop and cur.pitStop.phase == "returning" and S.HasArrived(cur.area) then
+      S.Resume()
+      S.Announce("back at farming area, timer resumed.")
+      S.RefreshHUD()
     end
   end)
 end
@@ -363,6 +522,19 @@ local function buildHUD()
   end)
   f.hide = button("Hide", 172, function() S.ShowHUD(false) end)
 
+  f.pitstop = FP.Widgets.NewButton(f)
+  f.pitstop:SetSize(234, 22)
+  f.pitstop:SetPoint("BOTTOMLEFT", 8, 8)
+  f.pitstop:SetScript("OnClick", function()
+    if not (cur and cur.pitStop) then return end
+    if cur.pitStop.phase == "ready" then
+      S.StartPitStop()
+    else
+      S.ReturnFromPitStop()
+    end
+  end)
+  f.pitstop:Hide()
+
   local acc = 0
   f:SetScript("OnUpdate", function(_, dt)
     acc = acc + dt
@@ -387,6 +559,7 @@ function S.RefreshHUD()
       hud.title:SetText("Navigating")
       hud.text:SetText(FP.Details.PointNavText(target))
       hud.primary:Hide()
+      hud.pitstop:Hide()
       hud.stop:Show()
       hud.stop:SetText("Stop")
       hud:SetWidth(310)
@@ -403,6 +576,7 @@ function S.RefreshHUD()
     hud.title:SetText("Farming session")
     hud.text:SetText("No active session.\nPick an area and press Navigate (the session starts when you arrive), or press Start session in the window.")
     hud.primary:Hide()
+    hud.pitstop:Hide()
     hud.stop:Hide()
     return
   end
@@ -427,14 +601,52 @@ function S.RefreshHUD()
   end
   hud.primary:SetText(s.state == "paused" and "Resume" or "Pause")
   hud.stop:SetText("Stop")
-  hud.text:SetText(table.concat({
+
+  local ps = cur and cur.pitStop
+  if ps then
+    hud:SetHeight(196)
+    hud.primary:ClearAllPoints()
+    hud.primary:SetPoint("BOTTOMLEFT", 8, 34)
+    hud.stop:ClearAllPoints()
+    hud.stop:SetPoint("BOTTOMLEFT", 90, 34)
+    hud.hide:ClearAllPoints()
+    hud.hide:SetPoint("BOTTOMLEFT", 172, 34)
+    hud.pitstop:Show()
+    if ps.phase == "ready" then
+      hud.pitstop:SetText(string.format("|cffffd700Pit Stop:|r %s (%d yd)", ps.vendor.npc.name, math.floor(ps.vendor.distance + 0.5)))
+    elseif ps.phase == "traveling" then
+      hud.pitstop:SetText("|cff40ff40Return to Farm Loop|r")
+    else
+      hud.pitstop:SetText("|cff80c0ffHeading back to farm...|r")
+    end
+  else
+    hud:SetHeight(168)
+    hud.primary:ClearAllPoints()
+    hud.primary:SetPoint("BOTTOMLEFT", 8, 8)
+    hud.stop:ClearAllPoints()
+    hud.stop:SetPoint("BOTTOMLEFT", 90, 8)
+    hud.hide:ClearAllPoints()
+    hud.hide:SetPoint("BOTTOMLEFT", 172, 8)
+    hud.pitstop:Hide()
+  end
+
+  local goal = s.itemId and FP.Plan and FP.Plan.NeedTarget(s.itemId)
+  local targetLine = goal
+    and string.format("%s: |cff40ff40%d / %d|r  (%.1f/h)", s.itemName or "Target", FP.Plan.OwnedCount(s.itemId), goal, s.targetPerHour)
+    or string.format("%s: |cff40ff40%d|r  (%.1f/h)", s.itemName or "Target", s.target, s.targetPerHour)
+
+  local lines = {
     string.format("Time: |cffffffff%s|r%s", S.FormatTime(s.secs), s.state == "paused" and "  |cffff8040(paused)|r" or ""),
-    string.format("%s: |cff40ff40%d|r  (%.1f/h)", s.itemName or "Target", s.target, s.targetPerHour),
+    targetLine,
     string.format("Items looted: |cffffffff%d|r", s.items),
     string.format("XP: |cffffffff%d|r  (%d/h)", s.xp, s.xpPerHour),
     string.format("Gold: %s  (%s/h)", S.FormatMoney(s.gold), S.FormatMoney(s.goldPerHour)),
     string.format("|cff9d9d9dcoin %s + vendor value %s|r", S.FormatMoney(s.money), S.FormatMoney(s.itemValue)),
-  }, "\n"))
+  }
+  if ps then
+    lines[#lines + 1] = string.format("|cffff8040Alert: %s|r", ps.why)
+  end
+  hud.text:SetText(table.concat(lines, "\n"))
 end
 
 function S.ShowHUD(show)
@@ -468,10 +680,22 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("CHAT_MSG_LOOT")
 ev:RegisterEvent("CHAT_MSG_MONEY")
 ev:RegisterEvent("PLAYER_XP_UPDATE")
+pcall(ev.RegisterEvent, ev, "QUEST_TURNED_IN")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-ev:SetScript("OnEvent", function(_, event, msg)
-  if event == "CHAT_MSG_LOOT" then S.OnLoot(msg)
+ev:RegisterEvent("BAG_UPDATE_DELAYED")
+ev:RegisterEvent("UPDATE_INVENTORY_DURABILITY")
+ev:RegisterEvent("MERCHANT_CLOSED")
+ev:SetScript("OnEvent", function(_, event, msg, xpReward)
+  if event == "QUEST_TURNED_IN" then S.OnQuestTurnedIn(xpReward)
+  elseif event == "CHAT_MSG_LOOT" then S.OnLoot(msg)
   elseif event == "CHAT_MSG_MONEY" then S.OnMoney(msg)
+  elseif event == "BAG_UPDATE_DELAYED" or event == "UPDATE_INVENTORY_DURABILITY" then
+    S.CheckPitStop()
+    if event == "BAG_UPDATE_DELAYED" and FP.Follow then FP.Follow.Check() end
+    if event == "BAG_UPDATE_DELAYED" and FP.UI and FP.UI.RefreshProgress then FP.UI.RefreshProgress() end
+  elseif event == "MERCHANT_CLOSED" then
+    S.OnMerchantClosed()
+    if FP.Follow then FP.Follow.Check(true) end
   elseif event == "PLAYER_ENTERING_WORLD" then
     if S.HudMode() == 2 then S.ShowHUD(true) end
   elseif UnitXP then S.OnXP(UnitXP("player"), UnitXPMax("player")) end

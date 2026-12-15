@@ -89,6 +89,8 @@ end
 N.target = nil
 
 local function title(area, item)
+  if area.shopping then return area.label end
+  if area.kind == "npc" then return "Go to " .. area.npc.name end
   local name = item and item.name or "the item"
   if area.kind == "vendor" then
     return string.format("Buy %s from %s", name, area.vendor and area.vendor.name or "the vendor")
@@ -105,11 +107,11 @@ function N.Start(area, item)
   local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
   if N.lastError then say("Shortest Path Forever did not take the destination: " .. N.lastError .. ".") end
   if method then
-    say(label .. ": " .. method .. " is guiding you." .. (area.kind ~= "vendor" and " The session starts when you arrive." or ""))
+    say(label .. ": " .. method .. " is guiding you." .. (area.kind ~= "vendor" and area.kind ~= "npc" and " The session starts when you arrive." or ""))
   else
     say(label .. ": no waypoint could be set; open the map to find the place.")
   end
-  if area.kind ~= "vendor" then FP.Session.Prepare(area, item.id, item.name) end
+  if area.kind ~= "vendor" and area.kind ~= "npc" then FP.Session.Prepare(area, item.id, item.name) end
   return method
 end
 

@@ -45,8 +45,34 @@ local function itemInZone(zone, itemId)
 end
 
 -- The item list is only a drop-down under the search box: shown while typing or browsing a category.
+-- In the farm lists mode the same drop-down lists the farm lists, with "New list" on top.
 function UI.RefreshItems()
   local f = UI.frame
+  if state.mode == "npcs" then
+    f.itemList.selected = state.item and state.item.npc or nil
+    if S.itemOpen and #(S.itemFilter or "") >= 2 then
+      local data = FP.Data.SearchNpcs(S.itemFilter, 30)
+      f.itemList:SetData(data)
+      f.dropdownEmpty:SetText("No NPC matches.")
+      f.dropdownEmpty:SetShown(#data == 0)
+      f.dropdown:Show()
+    else
+      f.dropdown:Hide()
+    end
+    return
+  end
+  f.dropdownEmpty:SetText("No item matches.")
+  if state.mode == "lists" then
+    f.itemList.selected = FP.DB.Get().activeList
+    if S.itemOpen then
+      f.itemList:SetData(UI.ListEntries(S.itemFilter))
+      f.dropdownEmpty:Hide()
+      f.dropdown:Show()
+    else
+      f.dropdown:Hide()
+    end
+    return
+  end
   f.itemList.selected = state.item and state.item.id or nil
   local show = S.itemOpen and (S.itemFilter ~= "" or state.catIdx ~= 1)
   if show then
@@ -97,6 +123,7 @@ function UI.HideDropdown()
     f.dropdown:Hide()
     f.zoneDrop:Hide()
     if f.catDropdown then f.catDropdown:Close() end
+    if f.modeDropdown then f.modeDropdown:Close() end
   end
 end
 
@@ -118,11 +145,16 @@ end
 
 function UI.SelectZone(zone)
   state.zone = zone
-  state.item = nil
   S.zoneFilter = ""
   UI.SetZoneText(zone)
   UI.HideDropdown()
   db().lastZone = zone and zone.id or nil
+  -- in the best gold / xp modes a zone narrows the ranking to that zone
+  if state.mode == "gold" or state.mode == "xp" then
+    UI.RunDiscovery()
+    return
+  end
+  state.item = nil
   UI.SetItemText("")
   S.itemFilter = ""
   UI.RefreshItems()
@@ -195,10 +227,26 @@ function UI.BuildSearch(f)
   end)
   f.itemSearch:HookScript("OnEscapePressed", UI.HideDropdown)
   f.itemSearch:HookScript("OnEnterPressed", function()
-    -- Enter picks the first match
-    local first = f.dropdown:IsShown() and f.itemList.data[1]
-    if first then UI.SelectItem(first) end
+    -- Enter picks the first match (in the lists mode the first list, not "New list")
+    if not f.dropdown:IsShown() then return end
+    for _, d in ipairs(f.itemList.data) do
+      if state.mode == "npcs" then UI.SelectNpc(d) return end
+      if state.mode ~= "lists" then UI.SelectItem(d) return end
+      if d.list then UI.PickList(d) return end
+    end
   end)
+
+  -- what to look for: items, farm lists, or the best gold or xp per hour
+  f.modeDropdown = W.Dropdown(f, L.MODE_X, L.MODE_Y, L.MODE_W, UI.MODES, function(i)
+    UI.SetMode(UI.MODES[i].key)
+  end, "Items: find where to get an item.\nFarm lists: plan and edit your lists of items to farm.\nNPCs: find a vendor, trainer, quest giver or creature by name and go to it.")
+  f.modeDropdown:SetSelected(1)
+  f.modeDropdown.onOpen = function()
+    S.itemOpen, S.zoneOpen = false, false
+    f.dropdown:Hide()
+    f.zoneDrop:Hide()
+    f.catDropdown:Close()
+  end
 
   -- what kind of items to list: everything, herbs, ore, skinning, vendor-sold, favourites, recent
   f.catDropdown = W.Dropdown(f, L.CAT_X, L.CAT_Y, L.CAT_W, Data.CATEGORIES, function(i)
@@ -214,6 +262,7 @@ function UI.BuildSearch(f)
     S.itemOpen, S.zoneOpen = false, false
     f.dropdown:Hide()
     f.zoneDrop:Hide()
+    f.modeDropdown:Close()
   end
   f.catButton = f.catDropdown.button
 
@@ -222,8 +271,22 @@ function UI.BuildSearch(f)
   f.dropdownEmpty = f.dropdown:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.dropdownEmpty:SetPoint("TOP", 0, -12)
   f.dropdownEmpty:SetText("No item matches.")
-  f.itemList = W.List(f.dropdown, 4, -4, L.ITEM_DROP_W, L.DROP_H - 8, true, UI.SelectItem)
+  f.itemList = W.List(f.dropdown, 4, -4, L.ITEM_DROP_W, L.DROP_H - 8, true, function(d)
+    if d.list or d.newList then UI.PickList(d) elseif state.mode == "npcs" then UI.SelectNpc(d) else UI.SelectItem(d) end
+  end)
   f.itemList.render = function(row, d)
+    if d.list or d.newList then return UI.RenderListRow(row, d) end
+    if state.mode == "npcs" then
+      local flags = d.role or ""
+      local tex = flags:find("v", 1, true) and "Interface\\GossipFrame\\VendorGossipIcon"
+        or flags:find("t", 1, true) and "Interface\\GossipFrame\\TrainerGossipIcon"
+        or flags:find("q", 1, true) and "Interface\\GossipFrame\\AvailableQuestIcon"
+        or "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
+      row.icon:SetTexture(tex)
+      row.text:SetText(d.name)
+      row.text:SetTextColor(d.role and 1 or 0.8, d.role and 0.82 or 0.8, d.role and 0 or 0.8)
+      return
+    end
     local _, quality, icon = Data.GetItemInfo(d.id)
     row.icon:SetTexture(icon or QUESTION_MARK)
     row.text:SetText(d.name)
@@ -233,14 +296,15 @@ function UI.BuildSearch(f)
   -- click anywhere else closes the drop-downs (edit boxes keep focus on clicks elsewhere, so poll the mouse)
   local closer = CreateFrame("Frame", nil, f)
   closer:SetScript("OnUpdate", function()
-    if not (f.dropdown:IsShown() or f.zoneDrop:IsShown() or f.catDropdown.popup:IsShown()) then return end
+    if not (f.dropdown:IsShown() or f.zoneDrop:IsShown() or f.catDropdown.popup:IsShown() or f.modeDropdown.popup:IsShown()) then return end
     if not IsMouseButtonDown("LeftButton") then return end
     if f.dropdown:IsMouseOver() or f.zoneDrop:IsMouseOver() or f.itemSearch:IsMouseOver()
-      or f.zoneSearch:IsMouseOver() or f.catDropdown:IsMouseOver() then return end
+      or f.zoneSearch:IsMouseOver() or f.catDropdown:IsMouseOver() or f.modeDropdown:IsMouseOver() then return end
     f.itemSearch:ClearFocus()
     f.zoneSearch:ClearFocus()
     UI.HideDropdown()
     f.catDropdown:Close()
+    f.modeDropdown:Close()
     UI.SetZoneText(state.zone)
   end)
 end

@@ -10,6 +10,12 @@ function F.Chance(p)
   return string.format("%.1f%%", p * 100)
 end
 
+-- A farming time such as "40 min" or "2.5 h".
+function F.Hours(h)
+  if h < 1 then return string.format("%d min", math.max(1, math.ceil(h * 60))) end
+  return string.format("%.1f h", h)
+end
+
 function F.ZoneName(area)
   return Data.ZoneName(area.mapId) or ("map " .. area.mapId)
 end
@@ -28,6 +34,7 @@ end
 function F.ButtonLabel(i, a)
   if a.btn then return a.btn end
   if not a.kind then return string.format("#%d  %s", i, F.Chance(a.chance)) end
+  if a.kind == "npc" then return a.label or a.npc.name end
   if a.kind == "vendor" then
     return string.format("Vendor: %s (%s)", a.vendor.name, a.distance and F.Distance(a.distance) or "far")
   end
@@ -61,24 +68,44 @@ end
 
 -- Two lines for a result card: the title (vendor or place) and what it yields.
 function F.Card(i, a)
+  if a.shopping then
+    local names = {}
+    for _, it in ipairs(a.stopItems or a.items or {}) do names[#names + 1] = it.name end
+    return a.label, table.concat(names, ", ")
+  end
+  if a.kind == "npc" then
+    return a.zoneName or F.ZoneName(a), a.distance and F.Distance(a.distance) or ""
+  end
   if a.kind == "vendor" then
     return a.vendor.name, (a.distance and F.Distance(a.distance) or "far away") .. F.Stock(a)
   end
   local title = a.label or a.zoneName or F.ZoneName(a)
+  local eta = FP.Details.Eta(a)
+  local way = eta and ("about " .. eta .. " away")
+  if a.discoverMode then
+    local rate = a.discoverMode == "gold" and (FP.Session.FormatMoney(a.goldPerHour or 0) .. "/h")
+      or string.format("%.0f XP/h", a.xpPerHour or 0)
+    if way then return a.zoneName .. "  " .. rate, way end
+    return a.zoneName, rate
+  end
   if a.btn and not a.chance then return a.btn, "" end
   local parts = {}
   if a.chance then parts[#parts + 1] = F.Chance(a.chance) .. " drop" end
   if a.perHour then parts[#parts + 1] = string.format("~%.0f/h", a.perHour) end
+  if way and a.chance then return title .. "  " .. F.Chance(a.chance), way end
   return title, table.concat(parts, "  ?  ")
 end
 
 -- Tooltip title for a result button.
 function F.AreaTooltip(a)
+  if a.shopping then return a.label end
+  if a.kind == "npc" then return string.format("%s - %s", a.npc.name, F.ZoneName(a)) end
   if a.kind == "vendor" then
     return string.format("%s - %s (%s)", a.vendor.name, F.ZoneName(a), F.Distance(a.distance))
   elseif a.kind == "gather" then
     return string.format("Gathering - %s", F.ZoneName(a))
   end
+  if a.discoverMode then return string.format("%s - %s", F.ZoneName(a), a.btn or "") end
   return string.format("%s - %s", F.ZoneName(a), F.Chance(a.chance))
 end
 

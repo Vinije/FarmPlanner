@@ -23,13 +23,11 @@ Use a `-alpha` or `-beta` suffix on the tag (`v0.3.0-beta1`) to publish a pre-re
 
 ## Refreshing the bundled database
 
-The files in `Data/` are generated from the Forever Item Finder addon and are what users get with each update:
+The files in `Data/` are generated from the ForeverDB addon and are what users get with each update:
 
-1. Update Forever Item Finder in your game folder.
-2. `python tools/build_data.py "<path to>/ForeverItemFinder/Data/Items.lua"`
-3. Check the diff, commit (`git commit -am "Update data to Forever Item Finder build X"`).
+1. Update ForeverDB in your game folder.
+2. `python tools/build_data.py "<path to>/ForeverDB/Data"`
+3. Check the diff, commit (`git commit -am "Update data to ForeverDB build X"`).
 4. Tag a new version as above.
 
-Spawn positions, mob levels and drop lists come from LootInsight at run time, so users get those from LootInsight's own updates.
-
-A fully automatic data refresh is possible later by downloading the latest Forever Item Finder in CI, but it needs a CurseForge API key with download access and the upstream author's agreement.
+A fully automatic data refresh is possible later by downloading the latest ForeverDB in CI, but it needs a CurseForge API key with download access and the upstream author's agreement.
