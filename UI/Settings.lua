@@ -173,7 +173,6 @@ function S.Create(parent)
   c:cycle("Opacity", "alpha", R.ALPHAS, function(i) return string.format("%d%%", R.ALPHAS[i] * 100) end, "How solid the route line is.")
   c:heading("Also draw the route on")
   routeCheck(c, "The world map", "world", "Off by default: the route is then only on the minimap.")
-  routeCheck(c, "The preview in this window", "preview", "Off by default.")
 
   -- ----- Map areas -----------------------------------------------------------------------------------
   c = category("Map areas")
@@ -199,6 +198,9 @@ function S.Create(parent)
     end,
     "The game works in yards. Turn this on to see meters (1 yard = 0.9144 m) in the results.")
   c:heading("Session window")
+  c:check("Count quest experience in sessions", function() return FP.DB.Get().countQuestXP == true end,
+    function(v) FP.DB.Get().countQuestXP = v or nil end,
+    "Off by default: experience from turning in quests is left out of the XP and XP/hour of a session, so only farming counts.")
   c:cycle("Show the session window", "hudMode", FP.Session.HUD_MODES, function(i) return FP.Session.HUD_MODES[i] end,
     "When a session starts: shown when you navigate or start one (close it any time). Always: also shown at login. Never: only /farm hud opens it.",
     function() return FP.DB.Get() end)

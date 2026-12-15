@@ -8,14 +8,28 @@ local state = UI.state
 
 local function db() return FP.DB.Get() end
 
+local BANDS = {
+  { key = "green", text = "|cff40ff40Green|r (easy)" },
+  { key = "yellow", text = "|cffffd100Yellow|r (even)" },
+  { key = "orange", text = "|cffff8000Orange|r (hard)" },
+  { key = "red", text = "|cffff2626Red|r (very hard)" },
+}
+
 -- Shows the current filter values on the widgets.
 function UI.RefreshFilterWidgets()
   local f, flt = UI.frame, state.filter
-  f.typeButton:SetText(flt.type or "Any type")
-  local styles = { NOCASTER = "No casters", MELEE = "Melee only" }
-  f.styleButton:SetText(styles[flt.style or ""] or "Any style")
+  f.typeDropdown:SetSelected(1)
+  for i, t in ipairs(Data.TYPES) do if t == flt.type then f.typeDropdown:SetSelected(i + 1) end end
+  f.styleDropdown:SetSelected(({ NOCASTER = 2, MELEE = 3 })[flt.style or ""] or 1)
   f.minBox:SetText(flt.minLevel and tostring(flt.minLevel) or "")
   f.maxBox:SetText(flt.maxLevel and tostring(flt.maxLevel) or "")
+  -- show the band the range matches, otherwise Custom
+  local sel, lvl = 1, FP.Compat.PlayerLevel() or 1
+  for i, b in ipairs(BANDS) do
+    local lo, hi = Planner.BandRange(b.key, lvl)
+    if flt.minLevel == lo and flt.maxLevel == hi then sel = i + 1 end
+  end
+  f.bandDropdown:SetSelected(sel)
   f.eliteCheck:SetChecked(flt.noElite == true)
   f.unknownCheck:SetChecked(flt.skipUnknown == true)
 end
@@ -31,26 +45,25 @@ end
 function UI.BuildFilters(f)
   local x, y = L.RIGHT, L.FILTER_Y
 
-  f.radiusButton = W.Button(f, "", x, y, 96, 22, function()
-    state.radiusIdx = state.radiusIdx % #Planner.RADII + 1
-    db().radiusIdx = state.radiusIdx
-    UI.Recompute()
-  end, "Size of the farming area (S / M / L). Click to cycle.")
-
-  f.typeButton = W.Button(f, "", x + 100, y, 96, 22, function()
-    local cur = state.filter.type
-    local idx = 0
-    for i, t in ipairs(Data.TYPES) do if t == cur then idx = i end end
-    state.filter.type = Data.TYPES[idx + 1]
+  local DD_W, DD_GAP = 120, 8
+  local first = L.SECTION_SIDE.x + (L.SECTION_SIDE.w - (2 * DD_W + DD_GAP)) / 2
+  local typeOptions = { { text = "Any type" } }
+  for _, t in ipairs(Data.TYPES) do typeOptions[#typeOptions + 1] = { text = t } end
+  f.typeDropdown = W.Dropdown(f, first, y, DD_W, typeOptions, function(i)
+    state.filter.type = Data.TYPES[i - 1]
     UI.FiltersChanged()
-  end, "Creature type of the mobs to farm. Click to cycle.\nType comes from what you have targeted or moused over, otherwise it is guessed from the mob's name.")
+  end, "Creature type of the mobs to farm.\nType comes from what you have targeted or moused over, otherwise it is guessed from the mob's name.")
+  f.typeButton = f.typeDropdown.button
 
-  f.styleButton = W.Button(f, "", x + 196, y, 104, 22, function()
-    local order = { [""] = "NOCASTER", NOCASTER = "MELEE", MELEE = "" }
-    local nxt = order[state.filter.style or ""]
-    state.filter.style = nxt ~= "" and nxt or nil
-    UI.FiltersChanged()
-  end, "Any: all mobs.\nNo casters: skip spellcasters.\nMelee only: skip casters and ranged attackers.\nBased on mana seen on your target and on name keywords.")
+  local styleKeys = { [1] = false, [2] = "NOCASTER", [3] = "MELEE" }
+  f.styleDropdown = W.Dropdown(f, first + DD_W + DD_GAP, y, DD_W,
+    { { text = "Any style" }, { text = "No casters" }, { text = "Melee only" } }, function(i)
+      state.filter.style = styleKeys[i] or nil
+      UI.FiltersChanged()
+    end, "Any: all mobs.\nNo casters: skip spellcasters.\nMelee only: skip casters and ranged attackers.\nBased on mana seen on your target and on name keywords.")
+  f.styleButton = f.styleDropdown.button
+  f.typeDropdown.onOpen = function() f.styleDropdown:Close() end
+  f.styleDropdown.onOpen = function() f.typeDropdown:Close() end
 
   local lvlLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   lvlLabel:SetPoint("TOPLEFT", x, y - 32)
@@ -79,11 +92,21 @@ function UI.BuildFilters(f)
   dash:SetText("-")
   f.maxBox = levelBox(x + 120, "maxLevel")
 
-  W.Button(f, "My level -3 / +2", x + 170, y - 27, 130, 22, function()
-    local lvl = FP.Compat.PlayerLevel() or 1
-    state.filter.minLevel, state.filter.maxLevel = math.max(1, lvl - 3), lvl + 2
+  local bandOptions = { { text = "Custom" } }
+  for _, b in ipairs(BANDS) do bandOptions[#bandOptions + 1] = { text = b.text } end
+  f.bandDropdown = W.Dropdown(f, x + 170, y - 27, 130, bandOptions, function(i)
+    if i == 1 then return end
+    local lo, hi = Planner.BandRange(BANDS[i - 1].key, FP.Compat.PlayerLevel() or 1)
+    state.filter.minLevel, state.filter.maxLevel = lo, hi
     UI.FiltersChanged()
-  end, "Set the level range around your own level.\nClear both boxes to turn level filtering off.")
+  end, "Pick the mob level range by difficulty for your level:\nGreen is easy, yellow even, orange hard, red very hard.\nShows Custom when you type your own levels.")
+  f.myLevel = f.bandDropdown.button
+  f.bandDropdown.onOpen = function()
+    f.typeDropdown:Close()
+    f.styleDropdown:Close()
+  end
+  f.typeDropdown.onOpen = function() f.styleDropdown:Close(); f.bandDropdown:Close() end
+  f.styleDropdown.onOpen = function() f.typeDropdown:Close(); f.bandDropdown:Close() end
 
   local function check(cx, text, key, tooltip)
     return W.Check(f, cx, y - 52, text, tooltip, function(checked)
@@ -94,4 +117,22 @@ function UI.BuildFilters(f)
   f.eliteCheck = check(x - 4, "Hide elites", "noElite", "Skip elite mobs.")
   f.unknownCheck = check(x + 110, "Hide unknown level", "skipUnknown",
     "The level of some mobs is unknown. Tick this to skip them.")
+  f.filterWidgets = { f.typeDropdown.button, f.styleDropdown.button, lvlLabel, f.minBox, dash, f.maxBox, f.myLevel,
+    f.eliteCheck, f.unknownCheck }
+end
+
+-- Shows or hides the mob filters (they do not apply to farm lists), and the divider under them.
+function UI.ShowFilters(on)
+  local f = UI.frame
+  if not f.filterWidgets then return end
+  for _, w in ipairs(f.filterWidgets) do
+    w:SetShown(on)
+    if w.label then w.label:SetShown(on) end
+  end
+  if not on then
+    f.typeDropdown:Close()
+    f.styleDropdown:Close()
+    f.bandDropdown:Close()
+  end
+  if f.divider then f.divider:SetShown(on) end
 end

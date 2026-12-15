@@ -9,11 +9,7 @@ SlashCmdList["FARMPLANNER"] = function(raw)
   local msg = raw:lower()
   if msg == "" or msg == "show" then
     FP.UI.Toggle()
-  elseif msg == "gold" then
-    FP.UI.ShowDiscovery("gold")
-  elseif msg == "xp" then
-    FP.UI.ShowDiscovery("xp")
-  elseif msg == "shop" or msg == "shopping" then
+  elseif msg == "shop" or msg == "shopping" or msg == "plan" then
     FP.UI.ShowShoppingList()
   elseif FP.Plan.Slash(raw) then
     return
@@ -55,7 +51,7 @@ SlashCmdList["FARMPLANNER"] = function(raw)
     FP.Session.PrintHistory(5)
   elseif msg == "help" then
     local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
-    say("/farm  open the window;  /farm <item>  search an item;  /farm go <item>  navigate to best spot;  /farm gold | xp | shop  discovery & shopping list")
+    say("/farm  open the window;  /farm <item>  search an item;  /farm go <item>  navigate to best spot;  /farm shop  farm plan;  /farm lists  manage farm lists")
     say("/farm need <qty> <item>, /farm craft <qty> <item>, /farm list, /farm start, /farm minimap, /farm nav, /farm fav <item>, /farm hud, /farm stop, /farm history, /farm clear, /farm export")
   else
     FP.Plan.Search(raw)

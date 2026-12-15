@@ -6,9 +6,9 @@ local DB = {}
 FP.DB = DB
 
 -- Raise this and add a step to MIGRATIONS whenever saved data changes shape.
-local VERSION = 4
+local VERSION = 5
 
-local DEFAULT_TABLES = { "sessions", "favorites", "recent", "filter", "taxi", "route", "travel", "npc", "shoppingList" }
+local DEFAULT_TABLES = { "sessions", "favorites", "recent", "filter", "taxi", "route", "travel", "npc", "farmLists" }
 
 local MIGRATIONS = {
   [1] = function(d)
@@ -27,6 +27,15 @@ local MIGRATIONS = {
   [4] = function(d)
     -- multi-item shopping list: { [itemId] = targetCount }
     if type(d.shoppingList) ~= "table" then d.shoppingList = {} end
+  end,
+  [5] = function(d)
+    -- the single shopping list became named farm lists: { { id =, name =, fav =, items = { [itemId] = targetCount } } }
+    if type(d.farmLists) ~= "table" then d.farmLists = {} end
+    if type(d.shoppingList) == "table" and next(d.shoppingList) then
+      d.farmLists[#d.farmLists + 1] = { id = 1, name = "Farm list", items = d.shoppingList }
+      d.activeList = 1
+    end
+    d.shoppingList = nil
   end,
 }
 

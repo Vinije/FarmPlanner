@@ -7,6 +7,28 @@ FP.Details = D
 
 local Planner, F = FP.Planner, FP.UIFormat
 
+local function npcLines(a)
+  local n = a.npc
+  local roles = {}
+  if n.vendor then roles[#roles + 1] = "Vendor" end
+  if n.trainer then roles[#roles + 1] = "Trainer" end
+  if n.quest then roles[#roles + 1] = "Quest giver" end
+  local lines = { "|cffffd100" .. n.name .. "|r" .. (n.title and ("  |cff9d9d9d<" .. n.title .. ">|r") or "") }
+  if #roles > 0 then lines[#lines + 1] = "|cff4db3ff" .. table.concat(roles, ", ") .. "|r" end
+  lines[#lines + 1] = string.format("%s  (%.1f, %.1f)", F.ZoneName(a), a.x * 100, a.y * 100)
+  if n.mob then
+    local lvl = n.lmin and n.lmax and n.lmin ~= n.lmax and string.format("%d-%d", n.lmin, n.lmax) or tostring(n.level or "?")
+    lines[#lines + 1] = "Level " .. lvl .. (n.elite and " elite" or "") .. (n.ctype and (", " .. n.ctype) or "")
+  end
+  if a.distance then lines[#lines + 1] = "Distance: " .. F.Distance(a.distance) end
+  if #n.quests > 0 then
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "|cffffd100Quests|r"
+    for _, q in ipairs(n.quests) do lines[#lines + 1] = string.format("[%d] %s", q.level, q.name) end
+  end
+  return lines
+end
+
 local function vendorLines(a)
   local side = a.vendor.side == "a" and "Alliance only" or a.vendor.side == "h" and "Horde only" or nil
   local lines = {
@@ -47,45 +69,19 @@ local function efficiencyLines(state, a)
   return lines
 end
 
+-- A drop area is mostly shown by the mob cards (their header has the yield and the drop rate); this is the rest.
 local function dropLines(state, a)
-  local lines = efficiencyLines(state, a)
-  local sourceNote = a.trusted and "|cff9d9d9dBased on your recorded kills.|r"
+  local lines = {}
+  local measured, n = Planner.Measured(state.item and state.item.id, a.mapId)
+  if measured then
+    lines[#lines + 1] = string.format("|cff40c0ffYou measured ~%.0f/h here|r (%d session%s)", measured, n, n == 1 and "" or "s")
+  end
+  for _, w in ipairs(Planner.Danger(a, FP.Compat.PlayerLevel())) do
+    lines[#lines + 1] = "|cffff6040Warning:|r " .. w
+  end
+  lines[#lines + 1] = a.trusted and "|cff9d9d9dBased on your recorded kills.|r"
     or (a.hasDatabase and "|cff9d9d9dBased on built-in database drop rates.|r"
     or "|cffff8040Estimate only - few or no recorded kills yet.|r")
-  local more = {}
-  if not a.discoverMode then
-    more[#more + 1] = string.format("Chance per kill in this area: |cff40ff40%s|r", F.Chance(a.chance))
-    more[#more + 1] = string.format("%d spawn points, about |cffffffff%.1f|r drops if each is killed once", a.spawns, a.score)
-  else
-    more[#more + 1] = string.format("%d spawn points in this grinding circuit", a.spawns)
-  end
-  more[#more + 1] = sourceNote
-  more[#more + 1] = ""
-  more[#more + 1] = "|cffffd100Mobs here:|r"
-  for _, l in ipairs(more) do lines[#lines + 1] = l end
-  for i = 1, math.min(#a.npcs, 4) do
-    local n = a.npcs[i]
-    local tags = { F.Level(n) }
-    if n.elite then tags[#tags + 1] = "elite" end
-    if n.ctype then tags[#tags + 1] = n.ctype end
-    if n.caster then tags[#tags + 1] = "caster" elseif n.ranged then tags[#tags + 1] = "ranged" end
-    local pct
-    if a.discoverMode == "gold" then
-      pct = string.format("~%s/kill", FP.Session.FormatMoney(n.p * 10000))
-    elseif a.discoverMode == "xp" then
-      pct = string.format("~%.0f XP/kill", n.p)
-    elseif n.basis == "unverified" then
-      pct = "|cffff8040unverified, likely a world drop|r"
-    elseif n.basis == "database" then
-      pct = "~" .. F.Chance(n.p) .. " |cff9d9d9d(database)|r"
-    else
-      pct = F.Chance(n.p)
-    end
-    local countTag = n.kills > 0 and string.format(" |cff9d9d9d(%d/%d)|r", n.hits, n.kills) or ""
-    lines[#lines + 1] = string.format("%s x%d  %s%s\n   |cff7f9fbf%s|r",
-      n.name, n.count, pct, countTag, table.concat(tags, ", "))
-  end
-  if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
   return lines
 end
 
@@ -134,10 +130,14 @@ local function plan(a, force)
   return nil, tostring(ok and why or res)
 end
 
-local function wayLine(a)
-  local res = plan(a)
-  if not res then return nil end
-  return { "", string.format("Fastest way there: about |cffffffff%s|r  |cff9d9d9d(press Navigate for the steps)|r", FP.Travel.FormatTime(res.best.total)) }
+-- The travel estimate of an area ("about 4 min"), or nil when the way is not planned here; cached on the area.
+function D.Eta(a)
+  if FP.Nav.Precise() then return nil end
+  if a.eta == nil then
+    local res = plan(a)
+    a.eta = res and FP.Travel.FormatTime(res.best.total) or false
+  end
+  return a.eta or nil
 end
 
 function D.PointNavText(target)
@@ -172,13 +172,15 @@ end
 function D.NavText(state, a)
   local N = FP.Nav
   local item = state.item
-  local label = a.kind == "vendor" and ("Buy " .. (item and item.name or "the item") .. " from " .. (a.vendor and a.vendor.name or "the vendor"))
+  local label = a.kind == "npc" and ("Go to " .. a.npc.name)
+    or a.shopping and (a.kind == "vendor" and ("Buy at " .. a.vendor.name) or ("Farm " .. (function() local n = {} for _, it in ipairs(a.stopItems or a.items) do n[#n + 1] = it.name end return table.concat(n, ", ") end)() .. " in " .. (a.zoneName or F.ZoneName(a))))
+    or a.kind == "vendor" and ("Buy " .. (item and item.name or "the item") .. " from " .. (a.vendor and a.vendor.name or "the vendor"))
     or ("Farm " .. (item and item.name or "here") .. " in " .. (a.zoneName or F.ZoneName(a)))
   local lines = {
     "|cff40ff40Navigating|r",
     "|cffffd100" .. label .. "|r",
     "",
-    N.ProviderName() .. " is guiding you." .. (a.kind ~= "vendor" and " The session starts when you arrive." or ""),
+    N.ProviderName() .. " is guiding you." .. (a.kind ~= "vendor" and a.kind ~= "npc" and " The session starts when you arrive." or ""),
   }
   if N.lastError then lines[#lines + 1] = "|cffff8040Shortest Path Forever did not take it: " .. N.lastError .. ".|r" end
   local failed = N.Precise() and N.GuideFailed()
@@ -200,46 +202,202 @@ function D.NavText(state, a)
     lines[#lines + 1] = "|cff9d9d9dThese steps use straight lines between known points, not walkable paths. For precise navigation install Shortest Path Forever (or a similar addon) and select it in Settings > General > Navigation addon.|r"
   end
   lines[#lines + 1] = ""
+  if a.shopping then
+    lines[#lines + 1] = "|cff40ff40Farm list plan:|r when this stop is done (everything for it is in your bags, or you closed the vendor window) the next stop is planned from where you are and navigation starts by itself."
+    lines[#lines + 1] = ""
+  end
   lines[#lines + 1] = "|cff9d9d9dPress the red cross to stop navigating and go back to the details.|r"
   return table.concat(lines, "\n")
-end
-
-local function suggestionLines(state, a)
-  if a and a.discoverMode then return {} end
-  local lines = { "", "|cffffd100Suggestion|r" }
-  if a and a.kind == "drop" or (a and not a.kind) then
-    local lo, hi = Planner.LevelRange(a)
-    lines[#lines + 1] = "This area: " .. F.LevelAdvice(lo, hi) .. "."
-  elseif a and a.kind == "gather" then
-    lines[#lines + 1] = "Nodes do not scale with level; go there when the area is safe for you."
-  end
-  local radius = Planner.RADII[state.radiusIdx].value
-  local best = state.item and state.item.id and state.item.id > 0 and Planner.SuggestCached(state.item.id, radius)
-  if state.item and state.item.id and state.item.id > 0 and best == nil then
-    lines[#lines + 1] = "|cff9d9d9dLooking for the best drop spot...|r"
-  elseif best then
-    local top = best.area.npcs[1]
-    lines[#lines + 1] = string.format("Best drop spot overall: %s (%s per kill, mostly %s), %s.",
-      best.zone.name, F.Chance(best.area.chance), top and top.name or "?", F.LevelAdvice(best.lo, best.hi))
-  end
-  return lines
 end
 
 function D.Summary(state)
   local zoneName = state.zone and state.zone.name or "-"
   local itemName = state.item and state.item.name or nil
-  if not state.zone and not itemName then
+  if state.mode == "npcs" and not itemName then
+    return "Search a vendor, trainer, quest giver or creature by name."
+  elseif not state.zone and not itemName then
     return "Search an item above, or pick a zone, to see where to go."
   elseif not itemName then
     return zoneName .. "\nNow pick the item you want."
+  elseif state.mode == "npcs" then
+    return string.format("|cffffd100%s|r\n%s", itemName, state.item.npcInfo or "")
+  elseif state.mode == "lists" and state.item.list then
+    -- the list's icon and name, then its items, what is missing and the stops of the plan
+    local n = FP.Plan.GetList(state.item.list)
+    local size = n and FP.Plan.ListSize(n) or 0
+    local missing = n and #FP.Plan.Needs(true, n) or 0
+    local parts = { string.format("%d item%s", size, size == 1 and "" or "s") }
+    parts[#parts + 1] = missing == 0 and "|cff40ff40nothing missing|r" or string.format("|cffff8040%d missing|r", missing)
+    local line3 = ""
+    local r = state.result
+    if r and r.shopping and #r.stops > 0 then
+      line3 = string.format("\n%d stop%s, ~%s", #r.stops, #r.stops == 1 and "" or "s", F.Hours(r.totalHours))
+    end
+    local shown = #itemName > 24 and (itemName:sub(1, 23) .. "...") or itemName
+    return string.format("|TInterface\\Icons\\INV_Scroll_03:18:18:0:0:64:64:5:59:5:59|t |cffffd100%s|r\n%s%s",
+      shown, table.concat(parts, "  |cff9d9d9d·|r  "), line3)
+  elseif state.mode == "gold" or state.mode == "xp" then
+    return string.format("|cffffd100%s|r\n%s", itemName, state.zone and state.zone.id ~= 0 and ("in " .. state.zone.name) or "the best zones, all of them")
+  elseif state.result and state.result.shopping then
+    local r = state.result
+    return string.format("|cffffd100%s|r\n%d stop%s, about %s in total", itemName, #r.stops, #r.stops == 1 and "" or "s", F.Hours(r.totalHours))
   elseif state.zone and state.zone.id == 0 or not state.zone then
     return string.format("|cffffd100%s|r - vendors, drops and gathering", itemName)
   end
   return string.format("|cffffd100%s|r in |cffffd100%s|r", itemName, zoneName)
 end
 
+-- The shopping list view: every item with what is missing, the plan across places, and what to farm at the selected stop.
+-- The small icon of an item, as text for the details.
+local function itemIcon(id)
+  local _, _, icon = FP.Data.GetItemInfo(id)
+  return string.format("|T%s:14:14:0:0:64:64:5:59:5:59|t ", icon or 134400)
+end
+
+local function timeText(res)
+  if (res.travelHours or 0) <= 0 then return F.Hours(res.totalHours) end
+  return string.format("%s (%s farming, %s travelling)", F.Hours(res.totalHours), F.Hours(res.farmHours or 0), F.Hours(res.travelHours))
+end
+local function shoppingLines(state, a)
+  local res = state.result
+  local lines = {}
+  -- bags change while farming: bring the counts up to date without replanning
+  local fresh = {}
+  for _, n in ipairs(FP.Plan.Needs(false)) do fresh[n.id] = n end
+  for _, it in ipairs(res.needs or {}) do
+    local n = fresh[it.id]
+    if n then it.owned, it.remaining, it.banked, it.target = n.owned, n.remaining, n.banked, n.target end
+  end
+  local function itemLine(it)
+    local state = (it.remaining or 0) <= 0 and "  |cff40ff40done|r"
+      or (it.banked or 0) > 0 and string.format("  |cff40c0ff%d in bank|r", it.banked) or ""
+    return string.format("%s%s  %d/%d%s", itemIcon(it.id), it.name, it.owned or 0, it.target or 0, state)
+  end
+
+  if a then
+    local where = a.kind == "vendor" and string.format("%s, %s", a.vendor.name, F.ZoneName(a)) or (a.zoneName or F.ZoneName(a))
+    local heading = a.stop and string.format("|cff40ff40Stop %d of %d|r  %s", a.stop, #res.stops, where)
+      or string.format("|cffffd100Alternative place|r  %s", where)
+    lines[#lines + 1] = heading
+    if a.leg then lines[#lines + 1] = "Distance from the previous stop (or from you): " .. F.Distance(a.leg) end
+    if a.kind == "vendor" then
+      lines[#lines + 1] = "|cff4db3ffBuy here:|r"
+      for _, it in ipairs(a.items) do
+        lines[#lines + 1] = string.format("|cffffffff%s|r: buy %d", it.name, it.remaining)
+      end
+      lines[#lines + 1] = F.StockLine(a)
+      lines[#lines + 1] = ""
+    else
+    lines[#lines + 1] = "|cffffd100Farm here:|r"
+    for _, it in ipairs(a.stopItems or a.items) do
+      local how = it.kind == "gather" and "gather" or "kill"
+      lines[#lines + 1] = string.format("|cffffffff%s|r: %d needed, ~%.0f/h, about |cff40ff40%s|r (%s %s)",
+        it.name, it.remaining, it.perHour, F.Hours(it.hours), how, table.concat(it.sources, ", "))
+    end
+    if a.stopHours then
+      lines[#lines + 1] = string.format("Time at this stop: about |cffffffff%s|r (all of these drop together)", F.Hours(a.stopHours))
+    end
+    if a.stop then
+      local later = {}
+      for _, it in ipairs(a.items) do
+        local here = false
+        for _, s in ipairs(a.stopItems) do here = here or s.id == it.id end
+        if not here then later[#later + 1] = it.name end
+      end
+      if #later > 0 then
+        lines[#lines + 1] = "|cff9d9d9dAlso drops here, but is farmed at an earlier stop: " .. table.concat(later, ", ") .. ".|r"
+      end
+    end
+    for _, w in ipairs(Planner.Danger(a, FP.Compat.PlayerLevel())) do
+      lines[#lines + 1] = "|cffff6040Warning:|r " .. w
+    end
+    if #a.npcs > 0 then
+      lines[#lines + 1] = ""
+      lines[#lines + 1] = "|cffffd100Mobs and nodes here:|r"
+      for i = 1, math.min(#a.npcs, 4) do
+        local n = a.npcs[i]
+        lines[#lines + 1] = string.format("%s x%d  |cff7f9fbf(%s)|r", n.name, n.count, n.label or F.Level(n))
+      end
+      if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
+    end
+    if a.buy then
+      lines[#lines + 1] = ""
+      lines[#lines + 1] = "|cff4db3ffAlso buy near here:|r"
+      for _, vs in ipairs(a.buy) do
+        local names = {}
+        for _, it in ipairs(vs.items) do names[#names + 1] = string.format("%s x%d", it.name, it.remaining) end
+        lines[#lines + 1] = string.format("%s: %s", vs.vendor.name, table.concat(names, ", "))
+      end
+    end
+    lines[#lines + 1] = ""
+    end
+  end
+
+  lines[#lines + 1] = "|cffffd100Farm list: " .. (res.listName or "") .. "|r"
+  for _, it in ipairs(res.needs or {}) do lines[#lines + 1] = itemLine(it) end
+
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "|cffffd100Plan|r"
+  if #res.stops == 0 then
+    lines[#lines + 1] = "No farmable place is known for these items."
+  else
+    lines[#lines + 1] = string.format("%d stop%s, about |cffffffff%s|r in total:", #res.stops, #res.stops == 1 and "" or "s", timeText(res))
+    for i, s in ipairs(res.stops) do
+      local names = {}
+      for _, it in ipairs(s.items) do names[#names + 1] = it.name end
+      local line
+      if s.vendor then
+        line = string.format("%d. Buy at %s (%s): %s", i, s.area.vendor.name, F.ZoneName(s.area), table.concat(names, ", "))
+      else
+        line = string.format("%d. %s: %s (%s)", i, s.area.zoneName or F.ZoneName(s.area), table.concat(names, ", "), F.Hours(s.hours))
+        for _, vs in ipairs(s.area.buy or {}) do
+          line = line .. string.format(", buy at %s", vs.vendor.name)
+        end
+      end
+      lines[#lines + 1] = line
+    end
+  end
+  for _, n in ipairs(res.noSource or {}) do
+    lines[#lines + 1] = string.format("|cff9d9d9d%s: %s|r", n.name, n.vendor
+      and ("buy it from " .. n.vendor.vendor.name .. " in " .. F.ZoneName(n.vendor))
+      or "no farmable source known")
+  end
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "|cff9d9d9dThe buttons above are the stops in the order to visit, then other places. Press Navigate for the selected one.|r"
+  return lines
+end
+
 function D.Text(state, a)
   if not (state.item and state.item.name) then return "" end
+  if state.mode == "npcs" then
+    if not a then return "|cff9d9d9dType at least two letters of a name (vendor, trainer, quest giver or creature).|r" end
+    local lines = npcLines(a)
+    return table.concat(lines, "\n")
+  end
+  if state.mode == "lists" and not (state.result and state.result.shopping) then
+    local list = state.item.list and FP.Plan.GetList(state.item.list)
+    local lines = { "|cffffd100Farm list: " .. state.item.name .. "|r" }
+    local needs = list and FP.Plan.Needs(false, list) or {}
+    if #needs == 0 then
+      lines[#lines + 1] = "This list is empty. Press the pencil at the top to add items, or use Farm Mats in a profession window or /farm need."
+    elseif #FP.Plan.Needs(true, list) > 0 then
+      return "|cff9d9d9dPlanning the farm list...|r"
+    else
+      for _, n in ipairs(needs) do
+        lines[#lines + 1] = string.format("%s%s  %d/%d  |cff40ff40done|r", itemIcon(n.id), n.name, n.owned, n.target)
+      end
+      lines[#lines + 1] = ""
+      lines[#lines + 1] = "You have everything on this list. Press the pencil to change it."
+    end
+    return table.concat(lines, "\n")
+  end
+  if state.result and state.result.shopping then
+    if not a then
+      return table.concat(shoppingLines(state, nil), "\n")
+    end
+    local lines = shoppingLines(state, a)
+    return table.concat(lines, "\n")
+  end
   local anywhere = state.zone ~= nil and state.zone.id == 0
   if not a and state.result and state.result.pending then
     return "|cff9d9d9dSearching drops and gathering spots...|r"
@@ -254,8 +412,8 @@ function D.Text(state, a)
   elseif a.kind == "gather" then lines = gatherLines(state, a)
   elseif a.kind == "session" then lines = sessionLines(a)
   else lines = dropLines(state, a) end
-  for _, l in ipairs(wayLine(a) or {}) do lines[#lines + 1] = l end
-  for _, l in ipairs(suggestionLines(state, a)) do lines[#lines + 1] = l end
+  local drop = a.kind ~= "vendor" and a.kind ~= "gather" and a.kind ~= "session"
+  if drop then return table.concat(lines, "\n") end
   if a.kind ~= "vendor" and not a.discoverMode and state.item.id and state.item.id > 0 then
     lines[#lines + 1] = ""
     for _, l in ipairs(FP.Plan.CompareLines(state.item.id, a)) do lines[#lines + 1] = l end

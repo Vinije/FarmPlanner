@@ -282,6 +282,48 @@ def build_recipes(src, header, names_out):
     return count, len(by_item)
 
 
+def build_npcs(src, header, qc_t, npcs_t, fdb_npcs, v_npcs, spawn):
+    """Vendors, trainers and quest givers by id: "name|title|flags|map:spots|quest~level;..." (flags v, t, q)."""
+    title = dict((int(n), unq(t)) for n, _, t in re.findall(r"\[(\d+)\]=\{" + STR + "," + STR, ns_table(npcs_t, "npcs")))
+    sells = set(int(n) for n in re.findall(r"\[(\d+)\]=\{\d+,\d+\}", ns_table(npcs_t, "npcSells")))
+    trainers = set()
+    for name in ("classTrainers", "profTrainers"):
+        for body in re.findall(r"=\{([\d,]*)\}", ns_table(npcs_t, name)):
+            trainers.update(int(v) for v in body.split(",") if v)
+    trainers.update(n for n, t in title.items() if "Trainer" in t)
+    quests = {}
+    for raw in pairs(re.search(r"^ns\.qcQuests = \{\n(.*?)^\}", qc_t, re.S | re.M).group(1)).values():
+        f = raw.split("|")
+        if len(f) > 9 and f[9].startswith("n") and f[9][1:].isdigit() and f[0] and f[1].isdigit():
+            quests.setdefault(int(f[9][1:]), []).append((int(f[1]), re.sub(r"[|;~]", " ", f[0])))
+    names = {}
+    spots = {}
+    for npc, raw in pairs(re.search(r"^ns\.qcNpc = \{\n(.*?)^\}", qc_t, re.S | re.M).group(1)).items():
+        name, _, sp = raw.partition("|")
+        names[npc] = name
+        by_map = {}
+        for s in sp.split():
+            v = int(s, 36)
+            by_map[v // 10 ** 6] = by_map.get(v // 10 ** 6, "") + enc_spot((v % 10 ** 6) // 1000, v % 1000)
+        spots[npc] = by_map
+    for npc, (name, mp, x, y, _) in fdb_npcs.items():
+        names.setdefault(npc, name)
+        if not spots.get(npc):
+            spots[npc] = {mp: enc_spot(x * 10, y * 10)}
+    ids = sorted(n for n in names if spots.get(n) and (n in title or n in sells or n in trainers or n in quests or n in v_npcs))
+    out = [header, "local _, FP = ...\n",
+           "-- [npcId] = \"name|title|flags (v vendor, t trainer, q quest giver)|map:xyxy;map:xyxy|quest~level;quest~level\"\n",
+           "FP.NpcData = {\n"]
+    for n in ids:
+        flags = ("v" if n in sells or n in v_npcs else "") + ("t" if n in trainers else "") + ("q" if n in quests else "")
+        qs = ";".join("%s~%d" % (t, lv) for lv, t in sorted(set(quests.get(n, [])))[:8])
+        sp = ";".join("%d:%s" % (mp, spots[n][mp]) for mp in sorted(spots[n]))
+        out.append("[%d]=%s,\n" % (n, q("|".join([names[n], title.get(n, ""), flags, sp, qs]))))
+    out.append("}\n")
+    write("NpcData.lua", out)
+    return len(ids)
+
+
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SRC
     for need in ("Items.lua", "Loot.lua", "LootCommunity.lua", "QuestClassic.lua", "QuestXP.lua", "Rares.lua",
@@ -324,6 +366,7 @@ def main():
     v_names = pairs(section(vend_t, "names"))
     v_npcs = pairs(section(vend_t, "npcs"))
     base = (len(prio), len(spawn), len(levels), len(item_names), len(v_npcs))
+    base_items = set(i for i, _ in prio)
 
     # ---- ForeverDB: creatures (names, spawn spots, levels) ------------------------------------------------------------
     def add_spawn(npc, name, by_map):
@@ -436,8 +479,65 @@ def main():
                 put(int(p[0]), npc, min(int(round(float(p[2]) * 100)), 10000), 1 if p[3] == "s" else 2)
                 stats["rare"] = stats.get("rare", 0) + 1
 
+    # The gear finder lists creatures players saw drop an item, mostly without a rate: those get a modest default
+    # (1%) and rank last, so every measured source wins over them. "c" (clue) sources are unconfirmed and skipped.
+    for line in read(os.path.join(src, "GearSources.lua")).split("\n"):
+        f = line.split("|")
+        if len(f) < 8 or not re.match(r"^[0-9a-z]+$", f[0]):
+            continue
+        item = int(f[0], 36)
+        for s in f[7].split("~"):
+            p = s.split("^")
+            if p[0] == "m" and len(p) >= 5 and p[1].isdigit() and p[4] in ("s", "k"):
+                pct = float(p[3]) if re.match(r"^[\d.]+$", p[3]) else 0
+                put(item, int(p[1]), min(int(round(pct * 100)), 10000) if pct > 0 else 100, 6)
+                stats["gear"] = stats.get("gear", 0) + 1
+                loot_names.setdefault(item, f[1])
+
+    # ---- LootCodex and LootInsight (optional, installed next to ForeverDB) ----------------------------------------------
+    addons = os.path.dirname(os.path.dirname(os.path.abspath(src)))
+    cq = {}  # item -> quality digit from LootCodex
+    codex = os.path.join(addons, "LootCodex", "LootCodexDB_Forever.lua")
+    if os.path.isfile(codex):
+        text = read(codex)
+        text = text[:text.find("\nLootCodexDB_Names")] if "\nLootCodexDB_Names" in text else text
+        npc = None
+        for line in text.split("\n"):
+            h = re.match(r"^    \[(\d+)\] = \{", line)
+            if h:
+                npc = int(h.group(1))
+                continue
+            e = re.match(r'^        \{(\d+),' + STR + r',([\d.]+),(\d)', line)
+            if e and npc is not None and npc in spawn and spawn[npc][1] and float(e.group(3)) > 0 \
+                    and (float(e.group(3)) >= 0.5 or int(e.group(4)) >= 2):  # skip the long tail of rare grey and white items
+                item = int(e.group(1))
+                put(item, npc, min(int(round(float(e.group(3)) * 100)), 10000), 3)
+                loot_names.setdefault(item, unq(e.group(2)))
+                cq.setdefault(item, e.group(4))
+                stats["codex"] = stats.get("codex", 0) + 1
+    else:
+        print("LootCodex not found, skipped:", codex)
+
+    # LootInsight only says which items a creature can drop (no rates): used for creatures LootCodex has no table for,
+    # ranked last with a modest default.
+    insight = os.path.join(addons, "LootInsight", "core", "WorldDatabaseData.lua")
+    codex_npcs = set(n for (_, n), (r, _) in prio.items() if r == 3)
+    if os.path.isfile(insight):
+        for line in read(insight).split("\n"):
+            h = re.match(r"^\s*\[(\d+)\]=\{name=", line)
+            d = re.search(r'[,{]drop="([^"]*)"', line) if h else None
+            if not d or int(h.group(1)) in codex_npcs or int(h.group(1)) not in spawn:
+                continue
+            item = 0
+            for tok in d.group(1).split("."):
+                item += int(tok, 36)
+                put(item, int(h.group(1)), 100, 7)
+                stats["insight"] = stats.get("insight", 0) + 1
+    else:
+        print("LootInsight not found, skipped:", insight)
+
     # ---- item names for everything with a source ----------------------------------------------------------------------
-    known, quality = dict(loot_names), {}
+    known, quality = dict(loot_names), dict(cq)
     for i, n in re.findall(r"\[(\d+)\]=" + STR, ns_table(read(os.path.join(src, "SearchNames.lua")), "searchItemNames")):
         known[int(i)] = unq(n)
     for i, n in pairs(ns_table(read(os.path.join(src, "Dungeons.lua")), "dgItems")).items():
@@ -453,9 +553,10 @@ def main():
     for (item, npc), (rank, chance) in prio.items():
         if item not in item_names:
             nm = known.get(item)
-            if not nm or JUNK.match(nm):
+            if nm and not JUNK.match(nm):
+                item_names[item] = quality.get(item, "9") + nm
+            elif item not in base_items:  # items the baked data already had stay; the client names them
                 continue
-            item_names[item] = quality.get(item, "9") + nm
         items_out.setdefault(item, []).append((npc, chance, rank))
 
     # ---- vendors ----------------------------------------------------------------------------------------------------
@@ -485,7 +586,8 @@ def main():
     # ---- write ------------------------------------------------------------------------------------------------------
     header = ("-- Generated by tools/build_data.py from Forever Item Finder data (build %s, GPL-3.0) merged with ForeverDB.net "
               "data (build %s; Data from ForeverDB.net, https://foreverdb.net; community drop counts: Forever Drop Tables "
-              "contributors, https://github.com/valcheffnet/DropTables, CC BY-SA 4.0). Do not edit.\n") % (if_build, fdb_build)
+              "contributors, https://github.com/valcheffnet/DropTables, CC BY-SA 4.0), LootCodex (per-creature drop rates) and "
+              "LootInsight (creature loot lists). Do not edit.\n") % (if_build, fdb_build)
     head = [header, "local _, FP = ...\n"]
 
     recipes = build_recipes(src, header, item_names)
@@ -531,12 +633,20 @@ def main():
     out.append("},\n}\n")
     write("VendorData.lua", out)
 
+    npc_count = build_npcs(src, header, qc_t, npcs_t, fdb_npcs, v_npcs, spawn)
+
     print("ForeverDB build", fdb_build, "| Item Finder build", if_build)
+    print("npcs with a role (vendor, trainer, quest giver): %d" % npc_count)
     print("base: drop pairs %d, spawn npcs %d, levels %d, item names %d, vendors %d" % base)
     print("name/boss/quest drops merged:", stats)
     print("recipes %d for %d items | gather added %s | market prices per region %s" % (recipes + (gather, market)))
     print("now: drop pairs %d (items %d), spawn npcs %d, levels %d, item names %d, vendor items %d, vendors %d (+%d new)"
           % (len(prio), len(items_out), kept, len(levels), len(item_names), len(v_items), len(used), new_vendors))
+
+    # Kills and drops players recorded with /farm export (newest saved variables, plus tools/evidence/*.txt).
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import import_evidence
+    import_evidence.refresh()
 
 
 main()

@@ -20,9 +20,10 @@ Farm & Travel Advisor is a World of Warcraft Forever addon for people who farm a
 - **Farming session HUD**: the session starts automatically when you arrive at the area, or manually with **Start session**. It tracks time, XP and XP/hour, farmed items, items per hour, and gold (looted coin plus vendor value of items) with gold per hour. Sessions are saved to a history, which the **Session history** button (or `/farm history`) shows with time, drops, XP and gold and their rates per hour. Click a session to see where it happened in the main view (the history window stays open), or press **Navigate there** to go back. Sessions saved before this feature only show their zone and item.
 - **Suggestions**: written advice about the mob levels in an area and the best drop spot overall.
 - **Efficiency ranking**: areas are ordered by estimated items per hour (spawn density, respawn, elites and how fast one player can clear them), not just by chance per kill. Your own saved sessions show up as "You measured ~N/h here".
-- **Route and warnings**: the selected area has a walking loop through its spawns, which you can draw on your **minimap** (the cogwheel button in the window corner, or `/farm minimap`: colour, thickness, opacity, stop dots, round or square minimap). It can also be drawn on the world map and the preview, both off by default. The Map areas category changes how areas are drawn (fill opacity, outline, labels, colour mode). Warnings for elites and mobs far above your level are shown in the details.
+- **Route and warnings**: the selected area has a walking loop through its spawns, which you can draw on your **minimap** (the cogwheel button in the window corner, or `/farm minimap`: colour, thickness, opacity, stop dots, round or square minimap). It can also be drawn on the world map (off by default); the preview in the window never shows it. The Map areas category changes how areas are drawn (fill opacity, outline, labels, colour mode). Warnings for elites and mobs far above your level are shown in the details.
 - **Farm or buy**: the item's price (Auctionator or TSM if installed, otherwise a bundled auction house snapshot, otherwise the vendor sell price), what farming is worth per hour, and what crafting it would cost.
-- **Shopping list from recipes**: `/farm craft [count] <item>` adds the reagents of the recipe that makes an item.
+- **Farm lists**: keep several named lists. Pick **Farm lists** in the mode drop-down next to the search box (or `/farm lists`): the search then finds lists by name or by an item in them, favourites first, with **New list** on top. A selected list is planned as stops ordered by distance, with vendors for the items that can be bought, and **Navigate** (tooltip: Plan farm list) walks the plan, moving on to the next stop by itself. The pencil above the details edits the list (rename, favourite, delete, add and remove items) and the check mark saves it. `/farm list` works on the active list. `/farm craft [count] <item>` adds the reagents of the recipe that makes an item.
+- **Search modes**: the drop-down next to the search box switches between **Items**, **Farm lists** and **NPCs**. Each mode remembers what you had selected when you switch back. (Best gold / XP per hour is hidden until its numbers are trustworthy.)
 - **Favourites, recent items, `/farm <item>` and tooltips**: quick access, plus a "farm here" line on item tooltips (hold Shift on an item once to look it up).
 - **Honest numbers**: drop chances come from your own kills, with a database estimate as a starting point. Anything unverified is clearly marked. Items per hour are estimates built on assumed respawn times and clear speed.
 - **Busy spinner**: a spinner and a short label in the window title bar show while a search or best-spot lookup is still calculating.
@@ -68,7 +69,7 @@ Click a row or a marker to see the details on the right: mobs, levels, drop chan
 
 ### 4. Filter the mobs
 
-Use the filters in the right column to plan what you can actually kill: mob level range, creature type, No casters / Melee only, hide elites and hide unknown levels. The area size button (S / M / L) changes how large a farming area is.
+Use the filters in the right column to plan what you can actually kill: mob level range, creature type, No casters / Melee only, hide elites and hide unknown levels. The size of each farming area is worked out automatically from how far apart the mob's spawn points are.
 
 ![Filters](docs/screenshots/04-filters.png)
 
@@ -157,10 +158,9 @@ The script merges ForeverDB (boss and rare loot, community drop tables, quest it
 
 Review the diff, commit and release. The build of the source data is recorded in each generated file's header.
 
-To add real kills and drops on top of that baseline, record them in game and merge them:
+To add real kills and drops on top of that baseline, record them in game with `/farm export`, then `/reload`. `python tools/build_data.py` now picks up the newest export from your saved variables automatically (as `tools/evidence/local.txt`) and rebuilds `Data/Evidence.lua`. To import a file or another contributor's export by hand:
 
 ```
-/farm export, then /reload                  (in the game)
 python tools/import_evidence.py [file] [name]
 ```
 

@@ -162,5 +162,34 @@ test("bundled auction prices and recipes feed price, craft cost and the shopping
   FP.MarketData, FP.RecipeData = savedMarket, savedRecipes
 end)
 
+test("farm lists: create, name, favourite, search, switch and delete", function()
+  local Plan = FP.Plan
+  local a = Plan.NewList("Alchemy mats")
+  local b = Plan.NewList("Alchemy mats")
+  eq(b.name, "Alchemy mats 2", "a repeated name is numbered")
+  Plan.SetActive(a.id)
+  Plan.AddNeed(4306, 5)
+  eq(Plan.NeedTarget(4306), 5)
+  Plan.SetActive(b.id)
+  eq(Plan.NeedTarget(4306), nil, "each list keeps its own items")
+
+  Plan.RenameList(b.id, "Tailoring")
+  eq(Plan.GetList(b.id).name, "Tailoring")
+  eq(Plan.SearchLists("tailor")[1].id, b.id, "found by name")
+  eq(Plan.SearchLists("silk")[1].id, a.id, "found by an item in it")
+
+  eq(Plan.ToggleListFavorite(b.id), true)
+  eq(Plan.SearchLists("")[1].id, b.id, "favourites come first")
+
+  Plan.SetActive(a.id)
+  Plan.RemoveNeed(4306)
+  eq(Plan.ListSize(a), 0, "an item is removed from the list")
+
+  Plan.DeleteList(a.id)
+  eq(Plan.GetList(a.id), nil)
+  ok(Plan.ActiveList() ~= nil, "a list is active again after the active one was deleted")
+  FP.DB.Get().farmLists, FP.DB.Get().activeList = {}, nil
+end)
+
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

@@ -230,6 +230,8 @@ function Data.GetMobInfo(npc)
 
   -- Forever Item Finder's level ranges cover mobs nobody has recorded yet.
   local lmin, lmax, elite = level, level, class == "elite" or class == "rareelite" or class == "worldboss" or class == "boss"
+  -- bosses and rares are not something to grind: the best gold / XP rankings leave them out
+  local special = class == "rareelite" or class == "worldboss" or class == "boss" or class == "rare"
   local ranges = FP.MobLevels
   local rec = ranges and ranges[npc]
   if rec then
@@ -238,13 +240,14 @@ function Data.GetMobInfo(npc)
     if a then
       if not level then lmin, lmax = a, b or a end
       if not class and rank and rank >= 1 and rank <= 3 then elite = true end
+      if not class and rank and rank >= 2 then special = true end
     end
   end
   if lmin and not level then level = math.floor((lmin + lmax) / 2) end
 
   local info = {
     level = level, lmin = lmin, lmax = lmax,
-    elite = elite,
+    elite = elite, special = special,
     ctype = (mine and mine.ctype) or guessType(lname),
     caster = (mine and mine.caster) or hasWord(lname, CASTER_WORDS),
     ranged = hasWord(lname, RANGED_WORDS),
@@ -534,21 +537,37 @@ local function collectItems(set, npc)
   end
 end
 
--- Item categories for the picker: herb / ore / skin (gathering), vendor, shopping list, fav, recent.
+-- The items a mob can drop with their per-kill chance, best first: { { id =, p =, basis = }, ... }, at most `limit`.
+function Data.NpcItemList(npc, limit)
+  local set, list = {}, {}
+  collectItems(set, npc)
+  for id in pairs(set) do
+    if type(id) == "number" then
+      local p, _, _, basis = Data.GetRate(npc, id)
+      list[#list + 1] = { id = id, p = p, basis = basis }
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.p ~= b.p then return a.p > b.p end
+    return a.id < b.id
+  end)
+  for i = #list, (limit or #list) + 1, -1 do list[i] = nil end
+  return list
+end
+
+-- Item categories for the picker: herb / ore / skin (gathering), vendor, fav, recent.
 Data.CATEGORIES = {
   { key = nil, text = "All sources" },
   { key = "herb", text = "Herbs" },
   { key = "ore", text = "Ore / mining" },
   { key = "skin", text = "Skinning" },
   { key = "vendor", text = "Vendor-sold" },
-  { key = "shop", text = "Shopping list" },
   { key = "fav", text = "Favourites" },
   { key = "recent", text = "Recent" },
 }
 
 function Data.InCategory(itemId, key)
   if not key then return true end
-  if key == "shop" then return FP.Plan and FP.Plan.NeedTarget(itemId) ~= nil end
   if key == "fav" then return FP.Plan.IsFavorite(itemId) end
   if key == "recent" then return FP.Plan.IsRecent(itemId) end
   if key == "vendor" then
@@ -672,4 +691,94 @@ function Data.GetZones()
     return a.id < b.id
   end)
   return list
+end
+-- ---------------------------------------------------------------------------
+-- NPC search: vendors, trainers and quest givers (FP.NpcData) plus every creature with spawn data
+-- ---------------------------------------------------------------------------
+local npcList
+local npcInfoCache = {}
+
+local function npcRoleRow(npc)
+  local raw = FP.NpcData and FP.NpcData[npc]
+  if not raw then return nil end
+  local name, title, flags, spots, quests = raw:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|?(.*)$")
+  return name, title, flags, spots, quests
+end
+
+local function npcSearchList()
+  if npcList then return npcList end
+  local list, seen = {}, {}
+  local function add(npc, name, role)
+    if name and name ~= "" and not seen[npc] then
+      seen[npc] = true
+      list[#list + 1] = { id = npc, name = name, lower = name:lower(), role = role }
+    end
+  end
+  for npc, raw in pairs(FP.NpcData or {}) do
+    local name, _, flags = raw:match("^([^|]*)|([^|]*)|([^|]*)")
+    add(npc, name, flags ~= "" and flags or false)
+  end
+  for npc, raw in pairs(FP.SpawnData or {}) do
+    add(npc, raw:match("^([^|]*)"), false)
+  end
+  table.sort(list, function(a, b)
+    if (a.role and true or false) ~= (b.role and true or false) then return a.role and true or false end
+    if a.lower ~= b.lower then return a.lower < b.lower end
+    return a.id < b.id
+  end)
+  npcList = list
+  return list
+end
+
+-- Creatures and NPCs whose name starts with, or else contains, text (at least 2 letters); role NPCs come first.
+function Data.SearchNpcs(text, limit)
+  text = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if #text < 2 then return {} end
+  limit = limit or 30
+  local starts, inside = {}, {}
+  for _, e in ipairs(npcSearchList()) do
+    local at = e.lower:find(text, 1, true)
+    if at == 1 then
+      starts[#starts + 1] = e
+    elseif at and #starts + #inside < limit * 4 then
+      inside[#inside + 1] = e
+    end
+    if #starts >= limit then break end
+  end
+  local out = {}
+  for _, e in ipairs(starts) do if #out < limit then out[#out + 1] = e end end
+  for _, e in ipairs(inside) do if #out < limit then out[#out + 1] = e end end
+  return out
+end
+
+-- { id, name, title, vendor, trainer, quest, quests = { {name, level} }, spots = { [mapId] = { {x, y} } }, level, mob }
+function Data.GetNpc(npc)
+  if npcInfoCache[npc] then return npcInfoCache[npc] end
+  local name, title, flags, spotStr, questStr = npcRoleRow(npc)
+  local info = {
+    id = npc, name = name or Data.GetNpcName(npc), title = title ~= "" and title or nil,
+    vendor = flags and flags:find("v", 1, true) ~= nil, trainer = flags and flags:find("t", 1, true) ~= nil,
+    quest = flags and flags:find("q", 1, true) ~= nil, quests = {}, spots = {},
+  }
+  for q, lv in (questStr or ""):gmatch("([^;~]+)~(%d+)") do
+    info.quests[#info.quests + 1] = { name = q, level = tonumber(lv) }
+  end
+  local V = FP.Vendors
+  if spotStr and spotStr ~= "" and V and V.DecodeSpots then
+    for _, p in ipairs(V.DecodeSpots(spotStr)) do
+      info.spots[p.m] = info.spots[p.m] or {}
+      table.insert(info.spots[p.m], { x = p.x, y = p.y })
+    end
+  end
+  if next(info.spots) == nil then
+    local ST = getStatic()
+    for mp, pts in pairs(ST and ST.npcSpots[npc] or {}) do info.spots[mp] = pts end
+  end
+  if FP.SpawnData and FP.SpawnData[npc] and not (info.vendor or info.trainer or info.quest) then
+    info.mob = true
+    local mi = Data.GetMobInfo(npc)
+    info.level, info.lmin, info.lmax, info.elite, info.ctype = mi.level, mi.lmin, mi.lmax, mi.elite, mi.ctype
+  end
+  npcInfoCache[npc] = info
+  return info
 end

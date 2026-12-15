@@ -1,7 +1,7 @@
 local ADDON, FP = ...
 
 -- The main window ("Advisor"): the frame, the farm page and the Settings page, and the public functions other
--- files call (UI.Toggle, UI.ShowItem, UI.ShowSession, UI.ShowSettings, UI.ShowDiscovery, UI.ShowShoppingList).
+-- files call (UI.Toggle, UI.ShowItem, UI.ShowSession, UI.ShowSettings, UI.ShowDiscovery, UI.ShowShoppingList = farm list plan).
 local UI, L, W = FP.UI, FP.Layout, FP.Widgets
 local Data, Planner, Jobs = FP.Data, FP.Planner, FP.Jobs
 local state, S, ANYWHERE = UI.state, UI.search, UI.ANYWHERE
@@ -12,6 +12,7 @@ local function header(f, text, x)
   local h = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   h:SetPoint("TOPLEFT", x, L.HEADER_Y)
   h:SetText(text)
+  return h
 end
 
 local farmWidgets, wasShown, farmShown = {}, {}, true
@@ -94,27 +95,7 @@ local function buildCornerButtons(f)
   local history = W.IconButton(f, "History", size, -(L.CORNER_MARGIN + 2 * (size + gap)), y, function() FP.History.Toggle() end,
     "Session history: your saved farming sessions with time, drops, xp and gold, and the rate per hour. Also /farm history.", "TOPRIGHT")
 
-  -- Discovery & Shopping List quick-launch buttons in the top header bar
-  local btnGold = W.NewButton(f)
-  btnGold:SetSize(74, 20)
-  btnGold:SetPoint("TOPRIGHT", f, "TOPRIGHT", -(L.CORNER_MARGIN + 3 * (size + gap) + 8), y - 2)
-  btnGold:SetText("Best Gold/h")
-  btnGold:SetScript("OnClick", function() UI.ShowDiscovery("gold") end)
-
-  local btnXP = W.NewButton(f)
-  btnXP:SetSize(68, 20)
-  btnXP:SetPoint("RIGHT", btnGold, "LEFT", -4, 0)
-  btnXP:SetText("Best XP/h")
-  btnXP:SetScript("OnClick", function() UI.ShowDiscovery("xp") end)
-
-  local btnShop = W.NewButton(f)
-  btnShop:SetSize(82, 20)
-  btnShop:SetPoint("RIGHT", btnXP, "LEFT", -4, 0)
-  btnShop:SetText("Shopping List")
-  btnShop:SetScript("OnClick", function() UI.ShowShoppingList() end)
-
-  f.goldDiscoverBtn, f.xpDiscoverBtn, f.shopDiscoverBtn = btnGold, btnXP, btnShop
-  for _, b in ipairs({ close, gear, history, btnGold, btnXP, btnShop }) do b:SetFrameLevel(level) end
+  for _, b in ipairs({ close, gear, history }) do b:SetFrameLevel(level) end
 end
 
 local function onShow(f)
@@ -133,7 +114,7 @@ local function onShow(f)
     UI.Chat("no zones found. Ensure Data\\SpawnData.lua is populated; run /farm debug for details.")
   end
   local want = state.zone and state.zone.id or db().lastZone
-  if want then
+  if want and state.mode == "items" then
     for _, z in ipairs(S.zones) do
       if z.id == want then
         local keep = state.item
@@ -184,11 +165,12 @@ local function build()
   buildPages(f)
   collectFarm(f, function()
     header(f, "Zone (optional)", 16)
-    header(f, "Item or reagent: search, then see where to go", L.ITEM_X + 4)
+    f.itemHeader = header(f, UI.MODES[1].header, L.ITEM_X + 4)
     header(f, "Details", L.RIGHT)
     UI.BuildSearch(f)
     UI.BuildFilters(f)
     UI.BuildResults(f)
+    FP.Lists.Build(f)
   end)
   buildCornerButtons(f)
 
@@ -200,13 +182,10 @@ local function build()
   f:SetScript("OnShow", function() onShow(f) end)
 
   local d = db()
-  state.radiusIdx = d.radiusIdx or 2
   state.filter = d.filter or {}
   state.catIdx = Data.CATEGORIES[d.catIdx or 1] and (d.catIdx or 1) or 1
   f.catDropdown:SetSelected(state.catIdx)
   UI.RefreshFilterWidgets()
-  if not Planner.RADII[state.radiusIdx] then state.radiusIdx = 2 end
-  f.radiusButton:SetText("Area size: " .. Planner.RADII[state.radiusIdx].key)
   UI.RenderDetails()
 end
 
@@ -238,6 +217,7 @@ function UI.ShowSession(s)
   local f = UI.frame
   if not f:IsShown() then f:Show() end
   f.selectTab("farm")
+  if state.mode ~= "items" then UI.SetMode("items") end
   local zone
   for _, z in ipairs(S.zones) do
     if z.id == s.mapId then zone = z end
@@ -282,6 +262,7 @@ end
 function UI.ShowItem(item)
   if not ensureFrame() then return end
   local f = UI.frame
+  if state.mode ~= "items" then UI.SetMode("items") end
   state.zone, state.item = nil, nil
   state.catIdx = 1
   local d = db()
@@ -296,56 +277,21 @@ function UI.ShowItem(item)
   if not state.item or state.item.id ~= item.id then UI.SelectItem(item) end
 end
 
--- Step 4: Discovery Mode ("Best Gold/Hour" or "Best XP/Hour")
+-- "Best Gold/Hour" and "Best XP/Hour": opens the window in that mode (also /farm gold, /farm xp).
 function UI.ShowDiscovery(mode)
   if not ensureFrame() then return end
   local f = UI.frame
   if not f:IsShown() then f:Show() end
   f.selectTab("farm")
-  state.zone = ANYWHERE
-  UI.SetZoneText(ANYWHERE)
-  local label = mode == "xp" and "Best XP / Hour" or "Best Gold / Hour"
-  state.item = { id = 0, name = label }
-  UI.SetItemText(label)
-  UI.HideDropdown()
-
-  local radius = Planner.RADII[state.radiusIdx].value
-  Jobs.Run(function()
-    local res = mode == "xp"
-      and Planner.DiscoverXP(FP.Compat.PlayerLevel(), radius, state.filter)
-      or Planner.DiscoverGold(FP.Compat.PlayerLevel(), radius, state.filter)
-    state.result = res
-    state.areaIdx = 1
-    if UI.RefreshResults then UI.RefreshResults() end
-    UI.RenderDetails()
-    UI.PushToMap()
-  end, "Scanning " .. label .. "...")
+  UI.SetMode(mode == "xp" and "xp" or "gold")
 end
 
--- Step 3/4: Multi-item Shopping List overlapping areas
+-- Farm lists: opens the window in the lists mode with the active list planned (also /farm lists, /farm plan).
 function UI.ShowShoppingList()
   if not ensureFrame() then return end
-  local needs = FP.Plan and FP.Plan.Needs(true) or {}
-  if #needs == 0 then
-    UI.Chat("Your shopping list is empty. Use /farm need <count> <item> or click 'Farm Mats' in a profession window.")
-    return
-  end
   local f = UI.frame
   if not f:IsShown() then f:Show() end
   f.selectTab("farm")
-  state.zone = ANYWHERE
-  UI.SetZoneText(ANYWHERE)
-  state.item = { id = 0, name = string.format("Shopping List (%d items)", #needs) }
-  UI.SetItemText(state.item.name)
-  UI.HideDropdown()
-
-  local radius = Planner.RADII[state.radiusIdx].value
-  Jobs.Run(function()
-    local res = Planner.FindShoppingAreas(radius, state.filter)
-    state.result = res
-    state.areaIdx = 1
-    if UI.RefreshResults then UI.RefreshResults() end
-    UI.RenderDetails()
-    UI.PushToMap()
-  end, "Finding overlapping shopping list areas...")
+  UI.SetMode("lists")
 end
+UI.ShowLists = UI.ShowShoppingList

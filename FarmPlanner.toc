@@ -28,6 +28,7 @@ Data\ItemNames.lua
 Data\MarketData.lua
 Data\RecipeData.lua
 Data\SpawnData.lua
+Data\NpcData.lua
 World\Data.lua
 World\Export.lua
 World\Vendors.lua
@@ -44,6 +45,7 @@ Map\Nav.lua
 Map\WalkLoops.lua
 Map\RouteView.lua
 Farm\Session.lua
+Farm\Follow.lua
 
 # user interface (UI\ pieces first, the window UI.lua last)
 UI\State.lua
@@ -56,8 +58,11 @@ UI\Preview.lua
 UI\Search.lua
 UI\Filters.lua
 UI\Results.lua
+UI\Mobs.lua
 UI\Settings.lua
 UI\History.lua
+UI\Modes.lua
+UI\Lists.lua
 UI\Window.lua
 
 Core\Main.lua

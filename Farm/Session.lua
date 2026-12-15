@@ -302,6 +302,7 @@ function S.Stop(silent, keepNav)
   S.StopArrivalWatch()
   cur = nil
   if not keepNav then
+    if FP.Follow then FP.Follow.Stop() end
     if FP.Nav then FP.Nav.Cancel() end
     if FP.Map then FP.Map.ClearWaypoint() end
   end
@@ -339,7 +340,7 @@ function S.OnLoot(msg)
     local owned = FP.Plan.OwnedCount(id)
     if owned >= targetGoal and (owned - count) < targetGoal then
       local name = (id == cur.itemId and cur.itemName) or FP.Data.GetItemInfo(id, true) or ("item " .. id)
-      S.Announce(string.format("Shopping list goal reached: %s (%d/%d)! Use /farm list to check remaining items.", name, owned, targetGoal))
+      S.Announce(string.format("Farm list goal reached: %s (%d/%d)! Use /farm list to check remaining items.", name, owned, targetGoal))
     end
   end
 end
@@ -349,12 +350,27 @@ function S.OnMoney(msg)
   cur.stats.money = cur.stats.money + S.ParseMoney(msg)
 end
 
+-- Quest turn-ins announce their XP reward; it is taken off the next XP bar change(s) unless the player wants it.
+local questXP, questXPAt = 0, 0
+function S.OnQuestTurnedIn(xpReward)
+  if type(xpReward) ~= "number" or xpReward <= 0 or db().countQuestXP then return end
+  questXP, questXPAt = xpReward, GetTime and GetTime() or 0
+end
+
 -- Experience is the change of the XP bar; a level-up wraps the bar around.
 function S.OnXP(xp, xpMax)
   if not xp or not xpMax or secret(xp) or secret(xpMax) then return end
   if cur and cur.state == "running" then
     local gained = xp - lastXP
     if gained < 0 then gained = (lastXPMax - lastXP) + xp end
+    if questXP > 0 then
+      if (GetTime and GetTime() or 0) - questXPAt <= 10 then
+        local skip = math.min(gained, questXP)
+        gained, questXP = gained - skip, questXP - skip
+      else
+        questXP = 0
+      end
+    end
     if gained > 0 then cur.stats.xp = cur.stats.xp + gained end
   end
   lastXP, lastXPMax = xp, xpMax
@@ -664,17 +680,22 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("CHAT_MSG_LOOT")
 ev:RegisterEvent("CHAT_MSG_MONEY")
 ev:RegisterEvent("PLAYER_XP_UPDATE")
+pcall(ev.RegisterEvent, ev, "QUEST_TURNED_IN")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
 ev:RegisterEvent("UPDATE_INVENTORY_DURABILITY")
 ev:RegisterEvent("MERCHANT_CLOSED")
-ev:SetScript("OnEvent", function(_, event, msg)
-  if event == "CHAT_MSG_LOOT" then S.OnLoot(msg)
+ev:SetScript("OnEvent", function(_, event, msg, xpReward)
+  if event == "QUEST_TURNED_IN" then S.OnQuestTurnedIn(xpReward)
+  elseif event == "CHAT_MSG_LOOT" then S.OnLoot(msg)
   elseif event == "CHAT_MSG_MONEY" then S.OnMoney(msg)
   elseif event == "BAG_UPDATE_DELAYED" or event == "UPDATE_INVENTORY_DURABILITY" then
     S.CheckPitStop()
+    if event == "BAG_UPDATE_DELAYED" and FP.Follow then FP.Follow.Check() end
+    if event == "BAG_UPDATE_DELAYED" and FP.UI and FP.UI.RefreshProgress then FP.UI.RefreshProgress() end
   elseif event == "MERCHANT_CLOSED" then
     S.OnMerchantClosed()
+    if FP.Follow then FP.Follow.Check(true) end
   elseif event == "PLAYER_ENTERING_WORLD" then
     if S.HudMode() == 2 then S.ShowHUD(true) end
   elseif UnitXP then S.OnXP(UnitXP("player"), UnitXPMax("player")) end

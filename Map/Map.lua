@@ -69,10 +69,70 @@ local function getRegion(i)
   r.fill:SetTexture(BLOB)
   r.fill:SetPoint("TOPLEFT", 4, -4)
   r.fill:SetPoint("BOTTOMRIGHT", -4, 4)
-  r.label = r:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  r.label = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
   r.label:SetPoint("CENTER")
   ov.regions[i] = r
   return r
+end
+
+-- Paints an area on frame f (which draws it with its edge and fill textures, inset by `inset` pixels). Areas with a
+-- shape become a cloud of soft spots placed on their spawn points, and f is resized to fit them; the rest stay an ellipse.
+function Map.PaintArea(f, anchor, a, W, H, inset, er, eg, eb, fr, fg, fb, fillA, edgeA, minSize)
+  local shape = a.shape
+  local pts = shape and shape.pts
+  if not (pts and #pts > 0) then
+    f:SetSize(math.max(2 * a.rx * W, minSize or 0), math.max(2 * a.ry * H, minSize or 0))
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", anchor, "TOPLEFT", a.x * W, -a.y * H)
+    f.edge:Show()
+    f.fill:Show()
+    f.edge:SetVertexColor(er, eg, eb, edgeA)
+    f.fill:SetVertexColor(fr, fg, fb, fillA)
+    for _, t in ipairs(f.spots or {}) do t:Hide() end
+    for _, t in ipairs(f.spotFills or {}) do t:Hide() end
+    return
+  end
+  local sx, sy = shape.r / 1.5 * W, shape.r * H
+  local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+  for _, p in ipairs(pts) do
+    x0, x1 = math.min(x0, p.x * W - sx), math.max(x1, p.x * W + sx)
+    y0, y1 = math.min(y0, p.y * H - sy), math.max(y1, p.y * H + sy)
+  end
+  f:SetSize(math.max(x1 - x0, minSize or 0), math.max(y1 - y0, minSize or 0))
+  f:ClearAllPoints()
+  f:SetPoint("CENTER", anchor, "TOPLEFT", (x0 + x1) / 2, -(y0 + y1) / 2)
+  f.edge:Hide()
+  f.fill:Hide()
+  f.spots, f.spotFills = f.spots or {}, f.spotFills or {}
+  -- overlapping spots add up, so each one is fainter than a single area would be
+  local fade = #pts > 1 and 0.6 or 1
+  for i = 1, math.max(#pts, #f.spots) do
+    local p = pts[i]
+    if p then
+      if not f.spots[i] then
+        local e = f:CreateTexture(nil, "ARTWORK")
+        e:SetTexture(BLOB)
+        local fl = f:CreateTexture(nil, "ARTWORK", nil, 1)
+        fl:SetTexture(BLOB)
+        f.spots[i], f.spotFills[i] = e, fl
+      end
+      local e, fl = f.spots[i], f.spotFills[i]
+      local px, py = p.x * W - x0, p.y * H - y0
+      e:SetSize(2 * sx, 2 * sy)
+      e:ClearAllPoints()
+      e:SetPoint("CENTER", f, "TOPLEFT", px, -py)
+      fl:SetSize(math.max(2 * sx - inset, 2), math.max(2 * sy - inset, 2))
+      fl:ClearAllPoints()
+      fl:SetPoint("CENTER", e, "CENTER")
+      e:SetVertexColor(er, eg, eb, edgeA * fade)
+      fl:SetVertexColor(fr, fg, fb, fillA * fade)
+      e:Show()
+      fl:Show()
+    else
+      f.spots[i]:Hide()
+      f.spotFills[i]:Hide()
+    end
+  end
 end
 
 -- The walking loop of an area, drawn as a closed polyline (with a dot on the first stop) on `host`, a frame
@@ -130,14 +190,17 @@ local function layout()
     if drawable and a and a.mapId == shown then
       local r = getRegion(i)
       local selected = i == state.selected
-      r:ClearAllPoints()
-      r:SetSize(2 * a.rx * W, 2 * a.ry * H)
-      r:SetPoint("CENTER", overlay, "TOPLEFT", a.x * W, -a.y * H)
       local er, eg, eb, fr, fg, fb, fillA, edgeA, labels = FP.RouteView.AreaStyle(a, selected, false)
-      r.edge:SetVertexColor(er, eg, eb, edgeA)
-      r.fill:SetVertexColor(fr, fg, fb, fillA)
+      Map.PaintArea(r, overlay, a, W, H, 8, er, eg, eb, fr, fg, fb, fillA, edgeA)
       r.label:SetShown(labels)
-      r.label:SetText(a.label or a.btn or string.format("#%d  %.1f%%", i, a.chance * 100))
+      -- same as the preview in the window: the drop rate in white, or the label for areas that have none
+      if a.chance and not a.discoverMode then
+        r.label:SetTextColor(1, 1, 1)
+        r.label:SetText(FP.UIFormat.Chance(a.chance))
+      else
+        r.label:SetTextColor(1, 0.82, 0)
+        r.label:SetText(a.label or a.btn or string.format("#%d", i))
+      end
       r:Show()
     elseif overlay.regions[i] then
       overlay.regions[i]:Hide()

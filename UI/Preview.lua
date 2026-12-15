@@ -22,6 +22,10 @@ local function marker(i)
   m.fill:SetPoint("BOTTOMRIGHT", -2, 2)
   m.num = m:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   m.num:SetPoint("CENTER")
+  -- the drop rate is white and larger so it stands out from the area colour
+  m.pct = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  m.pct:SetPoint("CENTER")
+  m.pct:SetTextColor(1, 1, 1)
   m:SetScript("OnClick", function(self)
     if self.index then UI.SelectArea(self.index) end
   end)
@@ -61,7 +65,8 @@ function UI.RefreshArt()
     f.bgArt:Hide()
     f.previewArt:Hide()
     Map.DrawRoute(f.previewArt.map, nil, 0, 0, false)
-    f.previewHint:SetText("Search an item above, or pick a zone, to see it on the map.")
+    f.previewHint:SetText(UI.state.mode == "npcs" and "Search an NPC above to see where it is on the map."
+      or "Search an item above, or pick a zone, to see it on the map.")
     f.previewHint:Show()
     return
   end
@@ -91,21 +96,20 @@ function UI.RefreshArt()
         n = n + 1
         local m = marker(n)
         m.index = i
-        m:SetSize(math.max(2 * a.rx * W, 12), math.max(2 * a.ry * H, 12))
-        m:ClearAllPoints()
-        m:SetPoint("CENTER", art.map, "TOPLEFT", a.x * W, -a.y * H)
         local r1, g1, b1, r2, g2, b2, fillA, edgeA, labels = FP.RouteView.AreaStyle(a, i == state.areaIdx, true)
-        m.edge:SetVertexColor(r1, g1, b1, edgeA)
-        m.fill:SetVertexColor(r2, g2, b2, fillA)
-        m.num:SetShown(labels)
+        Map.PaintArea(m, art.map, a, W, H, 4, r1, g1, b1, r2, g2, b2, fillA, edgeA, 12)
+        -- the drop rate is the label; areas without one (the rankings) keep their number
+        local rate = a.chance ~= nil and not a.discoverMode
+        m.num:SetShown(labels and not rate)
         m.num:SetText(i)
+        m.pct:SetShown(labels and rate)
+        m.pct:SetText(rate and F.Chance(a.chance) or "")
         m:Show()
       end
     end
   end
   for i = n + 1, #art.markers do art.markers[i]:Hide() end
-  Map.DrawRoute(art.map, sel, art.w or 0, art.h or 0,
-    ok and sel ~= nil and sel.mapId == mapId and sel.kind ~= "vendor" and FP.RouteView.Settings().preview)
+  Map.DrawRoute(art.map, nil, art.w or 0, art.h or 0, false)
   updatePlayerDot()
   if UI.KeepFarmHidden then UI.KeepFarmHidden() end
 end

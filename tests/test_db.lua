@@ -8,8 +8,8 @@ test("a fresh profile gets every table and the current version", function()
   _G.FarmPlannerDB = nil
   DB.Reset()
   local d = DB.Get()
-  eq(d.dbVersion, 4)
-  for _, name in ipairs({ "sessions", "favorites", "recent", "filter", "taxi", "route", "travel", "npc", "shoppingList" }) do
+  eq(d.dbVersion, 5)
+  for _, name in ipairs({ "sessions", "favorites", "recent", "filter", "taxi", "route", "travel", "npc", "farmLists" }) do
     eq(type(d[name]), "table", name)
   end
 end)
@@ -20,7 +20,7 @@ test("existing data is kept", function()
   local d = DB.Get()
   eq(#d.sessions, 1)
   eq(d.lastItem, 42)
-  eq(d.dbVersion, 4)
+  eq(d.dbVersion, 5)
 end)
 
 test("a section gets defaults only for missing keys", function()
@@ -34,14 +34,24 @@ end)
 test("old data from before versioning is upgraded in place", function()
   _G.FarmPlannerDB = { sessions = {} }   -- no dbVersion: what every profile looked like before DB.lua
   DB.Reset()
-  eq(DB.Get().dbVersion, 4)
+  eq(DB.Get().dbVersion, 5)
 end)
 
 test("the removed shopping list is deleted from old profiles", function()
   _G.FarmPlannerDB = { dbVersion = 1, needs = { 4306 } }
   DB.Reset()
   eq(DB.Get().needs, nil)
-  eq(DB.Get().dbVersion, 4)
+  eq(DB.Get().dbVersion, 5)
+end)
+
+test("the single shopping list becomes a named farm list", function()
+  _G.FarmPlannerDB = { dbVersion = 4, shoppingList = { [4306] = 20 } }
+  DB.Reset()
+  local d = DB.Get()
+  eq(d.shoppingList, nil)
+  eq(#d.farmLists, 1)
+  eq(d.farmLists[1].items[4306], 20)
+  eq(d.activeList, d.farmLists[1].id)
 end)
 
 test("distances show in yards or meters as chosen", function()
