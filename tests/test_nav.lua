@@ -207,5 +207,48 @@ test("a farm loop is reordered by real walking cost and walked along the paths",
   reset()
 end)
 
+test("pit-stop triggers on full bags, pauses session to visit nearest vendor, and resumes on return", function()
+  reset()
+  local S = FP.Session
+  local savedBags, savedDur = _G.GetContainerNumFreeSlots, _G.GetInventoryItemDurability
+  local savedVendors = FP.VendorData
+
+  -- Put the player inside the Arathi Highlands farm area with 1 free bag slot and a nearby vendor
+  local area = farmArea()
+  PLAYER.map, PLAYER.x, PLAYER.y = area.mapId, area.x, area.y
+  FP.VendorData = {
+    items = {}, names = {},
+    npcs = { [777001] = "Field Repair Bot|a|" .. area.mapId .. ":H0H0" },
+  }
+  _G.GetContainerNumFreeSlots = function(bag) return bag == 0 and 1 or 0, 0 end
+  _G.GetInventoryItemDurability = function() return 100, 100 end
+
+  S.ShowHUD(true)
+  S.StartNow(area, 4306, "Silk Cloth")
+  eq(S.State(), "running")
+  contains(FarmPlannerHUD.pitstop:GetText(), "Pit Stop:")
+  ok(FarmPlannerHUD.pitstop:IsShown(), "pit-stop button is shown on HUD")
+
+  -- Clicking Pit Stop pauses the session and routes to the nearest vendor
+  FarmPlannerHUD.pitstop:Click()
+  eq(S.State(), "paused", "session pauses while travelling to vendor")
+  contains(FarmPlannerHUD.pitstop:GetText(), "Return to Farm Loop")
+
+  -- Closing the merchant window flips to returning, and clicking returns to the farm area
+  S.OnMerchantClosed()
+  FarmPlannerHUD.pitstop:Click()
+  contains(FarmPlannerHUD.pitstop:GetText(), "Heading back to farm")
+
+  -- Arrival ticker resumes the session automatically once back in the farm circle
+  ADVANCE(1.0)
+  eq(S.State(), "running", "session auto-resumes upon returning to the farm area")
+  ok(not FarmPlannerHUD.pitstop:IsShown(), "pit-stop button hides once back at farm")
+
+  S.Stop(true)
+  FP.VendorData = savedVendors
+  _G.GetContainerNumFreeSlots, _G.GetInventoryItemDurability = savedBags, savedDur
+  reset()
+end)
+
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

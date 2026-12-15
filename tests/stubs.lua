@@ -13,6 +13,8 @@ blank.__lt = function() return false end
 blank.__le = function() return false end
 dummy = setmetatable({}, blank)
 
+ALL_FRAMES = {}
+
 local Frame = {}
 local FrameMT = { __index = function(t, k)
   local v = Frame[k]
@@ -21,11 +23,14 @@ local FrameMT = { __index = function(t, k)
 end }
 
 local function newFrame(parent, region)
-  local f = setmetatable({ _scripts = {}, _hooks = {}, _shown = true, _text = "", _parent = parent }, FrameMT)
+  local f = setmetatable({ _scripts = {}, _hooks = {}, _events = {}, _shown = true, _text = "", _parent = parent }, FrameMT)
   if parent then
     local list = region and "_regions" or "_children"
     parent[list] = parent[list] or {}
     table.insert(parent[list], f)
+  end
+  if not region then
+    ALL_FRAMES[#ALL_FRAMES + 1] = f
   end
   return f
 end
@@ -36,6 +41,9 @@ function Frame:HookScript(name, fn)
   self._hooks[name] = self._hooks[name] or {}
   table.insert(self._hooks[name], fn)
 end
+function Frame:RegisterEvent(ev) self._events[ev] = true end
+function Frame:UnregisterEvent(ev) self._events[ev] = nil end
+function Frame:IsEventRegistered(ev) return self._events[ev] == true end
 function Frame:SetText(t) self._text = t == nil and "" or tostring(t) end
 function Frame:GetText() return self._text end
 function Frame:Show()
@@ -82,6 +90,15 @@ function CreateFrame(kind, name, parent)
   return f
 end
 
+function FIRE_EVENT(ev, ...)
+  for i = 1, #ALL_FRAMES do
+    local f = ALL_FRAMES[i]
+    if f._events[ev] and f._scripts.OnEvent then
+      f._scripts.OnEvent(f, ev, ...)
+    end
+  end
+end
+
 -- typing into an edit box like a player would
 function TYPE_INTO(box, text)
   box._text = text
@@ -126,3 +143,6 @@ date = os.date
 IsMouseButtonDown = function() return false end
 IsShiftKeyDown = function() return false end
 GetCursorPosition = function() return 0, 0 end
+
+LOOT_ITEM_SELF = "You receive loot: %s."
+LOOT_ITEM_SELF_MULTIPLE = "You receive loot: %sx%d."

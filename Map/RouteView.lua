@@ -21,7 +21,7 @@ R.AREA_FILLS = { 0.1, 0.2, 0.3, 0.45 }
 R.AREA_MODES = { "By type", "Single colour" }
 
 local DEFAULTS = {
-  minimap = false, dots = true, world = false, preview = false, color = 2, width = 2, alpha = 3, shape = 1,
+  minimap = false, dots = true, world = false, color = 2, width = 2, alpha = 3, shape = 1,
   areaFill = 3, areaEdge = true, areaLabels = true, areaMode = 1,
   walkLoops = true,    -- order and draw an area's loop over real terrain (needs Shortest Path Forever)
   backdrop = false,    -- a dimmed map of the zone behind the whole window
@@ -62,7 +62,7 @@ function R.AreaStyle(area, selected, preview)
     er, eg, eb, fr, fg, fb = 1, 0.5, 0.2, 1, 0.45, 0.15
   elseif area.kind == "gather" then
     er, eg, eb, fr, fg, fb = 0.8, 0.4, 1, 0.7, 0.3, 1
-  elseif area.kind == "vendor" then
+  elseif area.kind == "vendor" or area.kind == "npc" then
     er, eg, eb, fr, fg, fb = 0.3, 0.7, 1, 0.2, 0.5, 1
   else
     er, eg, eb, fr, fg, fb = 1, 0.8, 0.1, 1, 0.7, 0.1

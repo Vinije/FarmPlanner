@@ -55,4 +55,5 @@ function UI.BuildSections(f)
   divider:SetPoint("TOPLEFT", L.SECTION_SIDE.x + 8, L.DIVIDER_Y)
   divider:SetSize(L.SECTION_SIDE.w - 16, 1)
   divider:SetColorTexture(unpack(BORDER))
+  f.divider = divider
 end

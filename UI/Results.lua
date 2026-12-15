@@ -8,12 +8,22 @@ local Data, Planner, Map, Jobs = FP.Data, FP.Planner, FP.Map, FP.Jobs
 local F, Details = FP.UIFormat, FP.Details
 local state = UI.state
 
+local EDIT_ICON = "Interface\\Icons\\INV_Feather_05"
+local DONE_ICON = "Interface\\RaidFrame\\ReadyCheck-Ready"
 -- Selects result number i (from a button or a marker on the preview).
 function UI.SelectArea(i)
   state.areaIdx = i
   UI.RenderDetails()
   Map.Select(i)
   UI.RefreshArt()
+end
+
+-- Re-renders the farm list progress after the bags change (called from the bag event).
+function UI.RefreshProgress()
+  local f = UI.frame
+  if f and f:IsShown() and state.mode == "lists" and not state.editing and state.result then
+    UI.RenderDetails()
+  end
 end
 
 -- Updates every widget that depends on the selected item and result.
@@ -28,6 +38,8 @@ function UI.RenderDetails()
     if area then
       b.title:SetText((F.Card(i, area)))
       b.sub:SetText(select(2, F.Card(i, area)))
+      b.num:SetText(i)
+      b:SetAreaColor(FP.RouteView.AreaStyle(area, i == state.areaIdx, true))
       b:Show()
       b:SetSelected(i == state.areaIdx)
     else
@@ -36,13 +48,23 @@ function UI.RenderDetails()
   end
 
   local hasArea = a ~= nil
-  f.mapButton:SetEnabled(hasArea)
-  f.goButton:SetEnabled(hasArea)
-  f.startButton:SetEnabled(hasArea and state.item ~= nil and a.kind ~= "vendor")
-  f.favButton:SetEnabled(state.item ~= nil)
-  if state.item then
+  local lists = state.mode == "lists"
+  local editing = lists and state.editing
+  f.mapButton:SetEnabled(hasArea and not editing)
+  f.goButton:SetEnabled(hasArea and not editing)
+  f.startButton:SetEnabled(hasArea and state.item ~= nil and a.kind ~= "vendor" and a.kind ~= "npc" and not editing)
+  -- the star favourites the item, or the farm list in the lists mode; the ranking modes have nothing to favourite
+  local favOk = state.item ~= nil and (state.mode == "items" or (lists and state.item.list ~= nil))
+  f.favButton:SetEnabled(favOk)
+  if favOk then
     -- lit gold only for a favourite; otherwise a dim outline
-    local fav = FP.Plan.IsFavorite(state.item.id)
+    local fav
+    if lists then
+      local list = FP.Plan.GetList(state.item.list)
+      fav = list and list.fav
+    else
+      fav = FP.Plan.IsFavorite(state.item.id)
+    end
     f.favButton:SetIcon(fav and "FavouriteOn" or "Favourite")
     f.favButton.icon:SetDesaturated(not fav)
     f.favButton.icon:SetAlpha(fav and 1 or 0.6)
@@ -50,11 +72,31 @@ function UI.RenderDetails()
 
   -- while navigating to the selected area the panel explains the navigation; the red cross goes back to the details
   local nav = state.navigating
-  if nav and not (a and a == nav.area and (a.kind == "vendor" or FP.Session.State() == "pending")) then
+  if nav and not (a and a == nav.area and (a.kind == "vendor" or a.kind == "npc" or FP.Session.State() == "pending")) then
     state.navigating = nil
     nav = nil
   end
   f.stopNav:SetShown(nav ~= nil)
+  f.editButton:SetShown(lists and state.item ~= nil and state.item.list ~= nil and nav == nil)
+  f.editButton:SetIcon(editing and DONE_ICON or EDIT_ICON)
+  -- the mob filters mean nothing for a farm list, so the details move up into their place
+  local compact = lists or state.mode == "npcs"
+  UI.ShowFilters(not compact)
+  local top = compact and L.DETAILS_Y_LISTS or L.DETAILS_Y
+  local full = L.DETAILS_H + (L.DETAILS_Y - top)
+  f.listEditor:ClearAllPoints()
+  f.listEditor:SetPoint("TOPLEFT", L.RIGHT, top)
+  f.listEditor:SetShown(editing == true)
+  f.detailsScroll:SetShown(not editing)
+  local showMobs = not editing and nav == nil and FP.Mobs.Update(f, state, a)
+  local off = showMobs and (f.mobPanel.height + 6) or 0
+  f.mobPanel:ClearAllPoints()
+  f.mobPanel:SetPoint("TOPLEFT", L.RIGHT, top)
+  f.detailsH = full - off
+  f.detailsScroll:ClearAllPoints()
+  f.detailsScroll:SetPoint("TOPLEFT", L.RIGHT, top - off)
+  f.detailsScroll:SetSize(L.DETAILS_W - 26, f.detailsH)
+  if not showMobs and f.mobPanel then f.mobPanel:Hide() end
   f.details:SetText(nav and Details.NavText(state, a) or Details.Text(state, a))
   UI.FitDetails(nav and "nav" or (a and tostring(state.areaIdx) or ""))
   if UI.KeepFarmHidden then UI.KeepFarmHidden() end
@@ -62,8 +104,15 @@ end
 
 -- Runs the search for the current zone and item and shows the result.
 function UI.Recompute()
+  if state.mode ~= "items" then
+    if state.mode == "npcs" then
+      UI.RenderDetails()
+      UI.PushToMap()
+    elseif state.mode == "lists" then UI.PlanList() else UI.RunDiscovery() end
+    return
+  end
   if state.zone and state.item then
-    local radius = Planner.RADII[state.radiusIdx].value
+    local radius = nil
     Jobs.Cancel(state.searchJob)
     Jobs.Cancel(state.suggestJob)
     state.searchJob = nil
@@ -79,13 +128,9 @@ function UI.Recompute()
     else
       state.result = Planner.FindInZone(state.zone.id, state.item.id, radius, state.filter)
     end
-    if Planner.SuggestCached(state.item.id, radius) == nil then
-      state.suggestJob = Planner.SuggestAsync(state.item.id, radius, UI.RenderDetails)
-    end
   else
     state.result = nil
   end
-  UI.frame.radiusButton:SetText("Area size: " .. Planner.RADII[state.radiusIdx].key)
   UI.RenderDetails()
   UI.PushToMap()
 end
@@ -97,12 +142,14 @@ function UI.StartNavigation()
   if not a or not state.item then return end
   UI.PushToMap()
   FP.Nav.Start(a, state.item)
+  if a.shopping then FP.Follow.Start(a) else FP.Follow.Stop() end
   state.navigating = { area = a }
   UI.RenderDetails()
 end
 
 -- The red cross in the details while navigating: takes the destination back and shows the details again.
 function UI.StopNavigation()
+  FP.Follow.Stop()
   if FP.Session.State() == "pending" then
     FP.Session.Stop(true)   -- cancels the navigation with it
   else
@@ -118,7 +165,7 @@ local shownKey
 function UI.FitDetails(key)
   local f = UI.frame
   local h = f.details:GetStringHeight()
-  if type(h) == "number" then f.detailsContent:SetHeight(math.max(h + 8, L.DETAILS_H)) end
+  if type(h) == "number" then f.detailsContent:SetHeight(math.max(h + 8, f.detailsH or L.DETAILS_H)) end
   if key ~= shownKey then
     shownKey = key
     f.detailsScroll:SetVerticalScroll(0)
@@ -128,8 +175,14 @@ end
 -- The "Start session" button: counts from now, without travelling first.
 function UI.StartSessionHere()
   local a = UI.CurrentArea()
-  if not a or a.kind == "vendor" or not state.item then
+  if not a or a.kind == "vendor" or a.kind == "npc" or not state.item then
     UI.Chat("pick an item and a farming area in the window first, then start the session.")
+    return
+  end
+  if a.shopping and FP.Session.State() ~= "pending" then
+    local first = (a.stopItems or a.items)[1]
+    FP.Session.StartNow(a, first.id, first.name)
+    UI.Chat("session started for " .. first.name .. ". Stop it with the HUD or /farm stop.")
     return
   end
   if FP.Session.State() == "pending" then
@@ -144,7 +197,8 @@ function UI.BuildResults(f)
 
   f.summary = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   f.summary:SetPoint("TOPLEFT", x, L.SUMMARY_Y)
-  f.summary:SetSize(260, 34)
+  f.summary:SetSize(212, 42)
+  f.summary:SetSpacing(2)
   f.summary:SetJustifyH("LEFT")
   f.summary:SetJustifyV("TOP")
 
@@ -161,6 +215,7 @@ function UI.BuildResults(f)
   f.details:SetJustifyH("LEFT")
   f.details:SetJustifyV("TOP")
   f.details:SetSpacing(2)
+  FP.Mobs.Build(f)
 
   -- one card per result: the destination icon, the place or vendor and what it yields
   f.areaButtons = {}
@@ -191,19 +246,34 @@ function UI.BuildResults(f)
     UI.PushToMap()
     Map.OpenZone(a.mapId)
   end, "Show on the world map: opens the map at the selected area and marks it.")
-  f.goButton = actionButton("Navigate", first + L.MAIN_BTN + L.MAIN_BTN_GAP, UI.StartNavigation,
-    "Navigate: sends the selected place to your navigation addon (Shortest Path Forever, TomTom or the map pin, see Settings > General). The session starts when you arrive.")
+  f.goButton = actionButton("Navigate", first + L.MAIN_BTN + L.MAIN_BTN_GAP, UI.StartNavigation, function()
+    if state.mode == "lists" then
+      return "Plan farm list: go to the selected stop of the plan. When it is done the next stop is planned from where you are and navigation starts by itself. Uses your navigation addon (Shortest Path Forever, TomTom or the map pin)."
+    end
+    return "Navigate: sends the selected place to your navigation addon (Shortest Path Forever, TomTom or the map pin, see Settings > General). The session starts when you arrive."
+  end)
 
   -- smaller buttons under the result buttons
   local y = L.ACTION_Y
   f.stopNav = W.CloseButton(f, -54, -74, L.FAV_SIZE, function() UI.StopNavigation() end, "Stop navigating and go back to the details")
   f.stopNav:Hide()
+  f.editButton = W.IconButton(f, EDIT_ICON, L.FAV_SIZE, -54, -74, function() UI.EditList(not state.editing) end,
+    function()
+      return state.editing and "Done: save this farm list and plan it again."
+        or "Edit this farm list: rename it, add and remove items, favourite or delete it."
+    end, "TOPRIGHT")
+  f.editButton:Hide()
   f.favButton = W.IconButton(f, "Favourite", L.FAV_SIZE, -18, -74, function()
+    if state.mode == "lists" and state.item and state.item.list then
+      FP.Plan.ToggleListFavorite(state.item.list)
+      UI.RenderDetails()
+      return
+    end
     if not state.item then return end
     FP.Plan.ToggleFavorite(state.item.id)
     UI.RenderDetails()
     if Data.CATEGORIES[state.catIdx].key == "fav" then UI.FiltersChanged() end
   end, "Favourite this item. Click again to remove it. Use the Favourites category next to the search box to find it quickly.", "TOPRIGHT")
-  f.startButton = W.Button(f, "Start session", 14, y, 110, 22, UI.StartSessionHere,
+  f.startButton = W.Button(f, "Start session", L.SECTION_RESULTS.x + (L.SECTION_RESULTS.w - 110) / 2, y, 110, 22, UI.StartSessionHere,
     "Start counting a farming session right now (time, drops, xp and gold) without travelling first. You can also stop and start it from the Session HUD.")
 end

@@ -86,13 +86,76 @@ local function seed()
   return seedCache or nil
 end
 
+local staticIndex
+local function getStatic()
+  if staticIndex ~= nil then return staticIndex or nil end
+  if not FP.SpawnData then
+    staticIndex = false
+    return nil
+  end
+  -- World/Vendors.lua loads after World/Data.lua in .toc; wait until DecodeSpots is available
+  if not (FP.Vendors and FP.Vendors.DecodeSpots) then
+    return nil
+  end
+
+  local idx = {
+    npcNames = {},
+    npcSpots = {},   -- [npcId] = { [mapId] = { {x=, y=}, ... } }
+    zoneMobs = {},   -- [mapId] = { [npcId] = true }
+    npcItems = {},   -- [npcId] = { [itemId] = true }
+  }
+
+  for npc, raw in pairs(FP.SpawnData) do
+    local name, spots = raw:match("^([^|]*)|(.*)$")
+    idx.npcNames[npc] = name
+    local pins = FP.Vendors.DecodeSpots(spots or "")
+    if #pins > 0 then
+      local byMap = {}
+      for _, p in ipairs(pins) do
+        byMap[p.m] = byMap[p.m] or {}
+        byMap[p.m][#byMap[p.m] + 1] = { x = p.x, y = p.y }
+        idx.zoneMobs[p.m] = idx.zoneMobs[p.m] or {}
+        idx.zoneMobs[p.m][npc] = true
+      end
+      idx.npcSpots[npc] = byMap
+    end
+  end
+
+  if FP.DropData and FP.DropData.items then
+    for itemId, list in pairs(FP.DropData.items) do
+      for npcStr in list:gmatch("(%d+)~") do
+        local npc = tonumber(npcStr)
+        if npc and idx.npcSpots[npc] then
+          idx.npcItems[npc] = idx.npcItems[npc] or {}
+          idx.npcItems[npc][itemId] = true
+        end
+      end
+    end
+  end
+
+  if FP.Evidence then
+    for npc, raw in pairs(FP.Evidence) do
+      if idx.npcSpots[npc] then
+        local _, items = raw:match("^(%d+)|(.*)$")
+        for itemStr in (items or ""):gmatch("(%d+)%.%d+") do
+          idx.npcItems[npc] = idx.npcItems[npc] or {}
+          idx.npcItems[npc][tonumber(itemStr)] = true
+        end
+      end
+    end
+  end
+
+  staticIndex = idx
+  return idx
+end
+
 -- Builds the world data now (it takes a moment, so the login warm-up does it).
 function Data.Warm()
-  return seed() ~= nil
+  return seed() ~= nil or getStatic() ~= nil
 end
 
 function Data.IsAvailable()
-  return seed() ~= nil
+  return seed() ~= nil or getStatic() ~= nil
 end
 
 local spawnCache, itemCache, mobCache = {}, {}, {}
@@ -101,6 +164,7 @@ Data.cacheVersion = 0
 local allCache
 
 function Data.ResetCache()
+  seedCache, staticIndex, allCache = nil, nil, nil
   spawnCache, itemCache, mobCache = {}, {}, {}
   Data.cacheVersion = Data.cacheVersion + 1
 end
@@ -166,6 +230,8 @@ function Data.GetMobInfo(npc)
 
   -- Forever Item Finder's level ranges cover mobs nobody has recorded yet.
   local lmin, lmax, elite = level, level, class == "elite" or class == "rareelite" or class == "worldboss" or class == "boss"
+  -- bosses and rares are not something to grind: the best gold / XP rankings leave them out
+  local special = class == "rareelite" or class == "worldboss" or class == "boss" or class == "rare"
   local ranges = FP.MobLevels
   local rec = ranges and ranges[npc]
   if rec then
@@ -174,13 +240,14 @@ function Data.GetMobInfo(npc)
     if a then
       if not level then lmin, lmax = a, b or a end
       if not class and rank and rank >= 1 and rank <= 3 then elite = true end
+      if not class and rank and rank >= 2 then special = true end
     end
   end
   if lmin and not level then level = math.floor((lmin + lmax) / 2) end
 
   local info = {
     level = level, lmin = lmin, lmax = lmax,
-    elite = elite,
+    elite = elite, special = special,
     ctype = (mine and mine.ctype) or guessType(lname),
     caster = (mine and mine.caster) or hasWord(lname, CASTER_WORDS),
     ranged = hasWord(lname, RANGED_WORDS),
@@ -257,11 +324,15 @@ end
 function Data.GetSpawns(mapId)
   if spawnCache[mapId] then return spawnCache[mapId] end
   local S = seed()
+  local ST = getStatic()
   local result = {}
-  if not S then return result end
+  if not S and not ST then return result end
 
   local npcs = {}
-  if S.zoneMobs and S.zoneMobs[mapId] then
+  if ST and ST.zoneMobs[mapId] then
+    for npc in pairs(ST.zoneMobs[mapId]) do npcs[npc] = true end
+  end
+  if S and S.zoneMobs and S.zoneMobs[mapId] then
     for npc in pairs(S.zoneMobs[mapId]) do npcs[npc] = true end
   end
   local own = _G.LootTooltipRetailSpawns
@@ -281,7 +352,12 @@ function Data.GetSpawns(mapId)
       pts[#pts + 1] = { x = x, y = y }
     end
 
-    local enc = S.spawnEncoded and S.spawnEncoded[npc]
+    local stPts = ST and ST.npcSpots[npc] and ST.npcSpots[npc][mapId]
+    if stPts then
+      for _, p in ipairs(stPts) do add(p.x, p.y) end
+    end
+
+    local enc = S and S.spawnEncoded and S.spawnEncoded[npc]
     local packed = enc and enc[mapId]
     if type(packed) == "string" then decodeReference(packed, add) end
 
@@ -303,7 +379,10 @@ function Data.GetNpcName(npc)
   if type(meta) == "table" and meta.name then return meta.name end
   local S = seed()
   local sm = S and S.npcMeta and S.npcMeta[npc]
-  return sm and sm.name or ("NPC " .. tostring(npc))
+  if sm and sm.name then return sm.name end
+  local ST = getStatic()
+  if ST and ST.npcNames[npc] then return ST.npcNames[npc] end
+  return "NPC " .. tostring(npc)
 end
 
 -- Evidence shipped with the addon (Data\Evidence.lua): kills and drops recorded by players, added to your own.
@@ -322,8 +401,31 @@ local function shipped(npc)
   return c
 end
 
+-- Cloth level brackets for world-drop fallback when LootInsight is disabled
+local CLOTH_BANDS = {
+  [2589] = { 1, 20 },   -- Linen Cloth
+  [2592] = { 14, 32 },  -- Wool Cloth
+  [4306] = { 26, 44 },  -- Silk Cloth
+  [4338] = { 38, 54 },  -- Mageweave Cloth
+  [14047] = { 48, 63 }, -- Runecloth
+}
+
+local function staticWorldDrop(npc, itemId)
+  local band = CLOTH_BANDS[itemId]
+  if not band then return false end
+  local mob = Data.GetMobInfo(npc)
+  if mob.ctype ~= "Humanoid" and mob.ctype ~= "Undead" then return false end
+  local lv = mob.level
+  return lv ~= nil and lv >= band[1] and lv <= band[2]
+end
+
 function Data.NpcDrops(npc, itemId)
   if shipped(npc).hits[itemId] then return true end
+  local ST = getStatic()
+  if ST then
+    if ST.npcItems[npc] and ST.npcItems[npc][itemId] then return true end
+    if ST.npcSpots[npc] and staticWorldDrop(npc, itemId) then return true end
+  end
   local S = seed()
   if S and S.GetNpcItems then
     local set = S.GetNpcItems(npc)
@@ -413,6 +515,17 @@ function Data.ItemColor(quality)
 end
 
 local function collectItems(set, npc)
+  local ST = getStatic()
+  if ST then
+    if ST.npcItems[npc] then
+      for id in pairs(ST.npcItems[npc]) do set[id] = true end
+    end
+    if ST.npcSpots[npc] then
+      for clothId in pairs(CLOTH_BANDS) do
+        if staticWorldDrop(npc, clothId) then set[clothId] = true end
+      end
+    end
+  end
   local S = seed()
   if S and S.GetNpcItems then
     local items = S.GetNpcItems(npc)
@@ -424,7 +537,25 @@ local function collectItems(set, npc)
   end
 end
 
--- Item categories for the picker: herb / ore / skin (gathering) and vendor.
+-- The items a mob can drop with their per-kill chance, best first: { { id =, p =, basis = }, ... }, at most `limit`.
+function Data.NpcItemList(npc, limit)
+  local set, list = {}, {}
+  collectItems(set, npc)
+  for id in pairs(set) do
+    if type(id) == "number" then
+      local p, _, _, basis = Data.GetRate(npc, id)
+      list[#list + 1] = { id = id, p = p, basis = basis }
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.p ~= b.p then return a.p > b.p end
+    return a.id < b.id
+  end)
+  for i = #list, (limit or #list) + 1, -1 do list[i] = nil end
+  return list
+end
+
+-- Item categories for the picker: herb / ore / skin (gathering), vendor, fav, recent.
 Data.CATEGORIES = {
   { key = nil, text = "All sources" },
   { key = "herb", text = "Herbs" },
@@ -471,7 +602,7 @@ function Data.GetZoneItems(mapId, filter)
   return list
 end
 
--- Every item the addon knows a source for: LootInsight's seed, your own loot, and vendor stock.
+-- Every item the addon knows a source for: static data, LootInsight's seed, your own loot, and vendor stock.
 function Data.GetAllItems()
   if allCache then return allCache end
   local J = FP.Jobs
@@ -535,16 +666,11 @@ end
 -- Overworld zones (and cities) that have spawn data.
 function Data.GetZones()
   local S = seed()
-  if not S then return {} end
+  local ST = getStatic()
+  if not S and not ST then return {} end
   local ids = {}
-  if S.zoneMobs then for mid in pairs(S.zoneMobs) do ids[mid] = true end end
-  if type(_G.LootTooltipRetailSpawns) == "table" then
-    for _, maps in pairs(_G.LootTooltipRetailSpawns) do
-      if type(maps) == "table" then
-        for mid in pairs(maps) do ids[tonumber(mid) or mid] = true end
-      end
-    end
-  end
+  if ST and ST.zoneMobs then for mid in pairs(ST.zoneMobs) do ids[mid] = true end end
+  if S and S.zoneMobs then for mid in pairs(S.zoneMobs) do ids[mid] = true end end
 
   local UIMapType = _G.Enum and _G.Enum.UIMapType
   local list = {}
@@ -565,4 +691,94 @@ function Data.GetZones()
     return a.id < b.id
   end)
   return list
+end
+-- ---------------------------------------------------------------------------
+-- NPC search: vendors, trainers and quest givers (FP.NpcData) plus every creature with spawn data
+-- ---------------------------------------------------------------------------
+local npcList
+local npcInfoCache = {}
+
+local function npcRoleRow(npc)
+  local raw = FP.NpcData and FP.NpcData[npc]
+  if not raw then return nil end
+  local name, title, flags, spots, quests = raw:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|?(.*)$")
+  return name, title, flags, spots, quests
+end
+
+local function npcSearchList()
+  if npcList then return npcList end
+  local list, seen = {}, {}
+  local function add(npc, name, role)
+    if name and name ~= "" and not seen[npc] then
+      seen[npc] = true
+      list[#list + 1] = { id = npc, name = name, lower = name:lower(), role = role }
+    end
+  end
+  for npc, raw in pairs(FP.NpcData or {}) do
+    local name, _, flags = raw:match("^([^|]*)|([^|]*)|([^|]*)")
+    add(npc, name, flags ~= "" and flags or false)
+  end
+  for npc, raw in pairs(FP.SpawnData or {}) do
+    add(npc, raw:match("^([^|]*)"), false)
+  end
+  table.sort(list, function(a, b)
+    if (a.role and true or false) ~= (b.role and true or false) then return a.role and true or false end
+    if a.lower ~= b.lower then return a.lower < b.lower end
+    return a.id < b.id
+  end)
+  npcList = list
+  return list
+end
+
+-- Creatures and NPCs whose name starts with, or else contains, text (at least 2 letters); role NPCs come first.
+function Data.SearchNpcs(text, limit)
+  text = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if #text < 2 then return {} end
+  limit = limit or 30
+  local starts, inside = {}, {}
+  for _, e in ipairs(npcSearchList()) do
+    local at = e.lower:find(text, 1, true)
+    if at == 1 then
+      starts[#starts + 1] = e
+    elseif at and #starts + #inside < limit * 4 then
+      inside[#inside + 1] = e
+    end
+    if #starts >= limit then break end
+  end
+  local out = {}
+  for _, e in ipairs(starts) do if #out < limit then out[#out + 1] = e end end
+  for _, e in ipairs(inside) do if #out < limit then out[#out + 1] = e end end
+  return out
+end
+
+-- { id, name, title, vendor, trainer, quest, quests = { {name, level} }, spots = { [mapId] = { {x, y} } }, level, mob }
+function Data.GetNpc(npc)
+  if npcInfoCache[npc] then return npcInfoCache[npc] end
+  local name, title, flags, spotStr, questStr = npcRoleRow(npc)
+  local info = {
+    id = npc, name = name or Data.GetNpcName(npc), title = title ~= "" and title or nil,
+    vendor = flags and flags:find("v", 1, true) ~= nil, trainer = flags and flags:find("t", 1, true) ~= nil,
+    quest = flags and flags:find("q", 1, true) ~= nil, quests = {}, spots = {},
+  }
+  for q, lv in (questStr or ""):gmatch("([^;~]+)~(%d+)") do
+    info.quests[#info.quests + 1] = { name = q, level = tonumber(lv) }
+  end
+  local V = FP.Vendors
+  if spotStr and spotStr ~= "" and V and V.DecodeSpots then
+    for _, p in ipairs(V.DecodeSpots(spotStr)) do
+      info.spots[p.m] = info.spots[p.m] or {}
+      table.insert(info.spots[p.m], { x = p.x, y = p.y })
+    end
+  end
+  if next(info.spots) == nil then
+    local ST = getStatic()
+    for mp, pts in pairs(ST and ST.npcSpots[npc] or {}) do info.spots[mp] = pts end
+  end
+  if FP.SpawnData and FP.SpawnData[npc] and not (info.vendor or info.trainer or info.quest) then
+    info.mob = true
+    local mi = Data.GetMobInfo(npc)
+    info.level, info.lmin, info.lmax, info.elite, info.ctype = mi.level, mi.lmin, mi.lmax, mi.elite, mi.ctype
+  end
+  npcInfoCache[npc] = info
+  return info
 end

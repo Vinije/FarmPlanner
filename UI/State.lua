@@ -9,8 +9,9 @@ FP.UI = UI
 -- The "zone" that means the whole world.
 UI.ANYWHERE = { id = 0, name = "* Anywhere (all zones)" }
 
--- What the player has chosen. result is { areas = {...}, ... } from the Planner; areaIdx is the selected area.
-UI.state = { zone = nil, item = nil, result = nil, areaIdx = 1, radiusIdx = 2, filter = {}, catIdx = 1 }
+-- What the player has chosen. mode is "items", "lists", "gold" or "xp" (see UI.MODES); editing is true while the
+-- farm list editor covers the details. result is { areas = {...}, ... } from the Planner; areaIdx is the selected area.
+UI.state = { mode = "items", editing = false, zone = nil, item = nil, result = nil, areaIdx = 1, filter = {}, catIdx = 1 }
 
 -- The two search drop-downs: text typed, whether each is open, and the zone list they search.
 -- suppress is set while the addon changes a box's text itself, so that does not count as typing.
