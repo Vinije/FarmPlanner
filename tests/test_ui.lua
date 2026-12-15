@@ -416,5 +416,21 @@ test("finishing a stop of the farm list plan plans the next one and navigates", 
   FP.Plan.ClearNeeds()
 end)
 
+test("the session history deletes a session with its trash button", function()
+  local saved = FP.DB.Get().sessions
+  FP.DB.Get().sessions = { { itemName = "A", secs = 60, at = 1 }, { itemName = "B", secs = 60, at = 2 } }
+  FP.History.Toggle()
+  local rows = FP.History.IsShown() and true
+  ok(rows, "history opens")
+  local frame = _G.FarmPlannerHistoryFrame
+  eq(#FP.DB.Get().sessions, 2)
+  frame.rows[1].delete:GetScript("OnClick")(frame.rows[1].delete)
+  eq(#FP.DB.Get().sessions, 1)
+  eq(FP.DB.Get().sessions[1].itemName, "A", "the newest row (B) was the one removed")
+  ok(not frame.rows[2]:IsShown(), "the list shrinks")
+  FP.History.Toggle()
+  FP.DB.Get().sessions = saved
+end)
+
 local passed, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

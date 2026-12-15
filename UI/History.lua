@@ -13,8 +13,9 @@ local COLS = {
   { key = "time", title = "Time", width = 52 },
   { key = "drops", title = "Drops", width = 84 },
   { key = "xp", title = "XP", width = 94 },
-  { key = "gold", title = "Gold (loot + items)", width = 140 },
+  { key = "gold", title = "Gold (loot + items)", width = 112 },
 }
+local DELETE_W = 24
 local frame
 local selected   -- the session table that is selected
 
@@ -127,6 +128,27 @@ local function build()
   f.totals:SetJustifyH("LEFT")
 end
 
+-- Removes a saved session after a confirmation (without one when the client has no popups, as in the tests).
+function H.Delete(s)
+  local function remove()
+    local list = sessions()
+    for i = #list, 1, -1 do
+      if list[i] == s then table.remove(list, i) end
+    end
+    if selected == s then selected = nil end
+    H.Refresh()
+  end
+  if not (_G.StaticPopupDialogs and _G.StaticPopup_Show) then return remove() end
+  _G.StaticPopupDialogs["FARMPLANNER_DELETE_SESSION"] = {
+    text = "Delete this farming session?\n\n%s",
+    button1 = YES or "Yes", button2 = NO or "No",
+    OnAccept = remove,
+    timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+  }
+  local when = s.at and s.at > 0 and date("%Y-%m-%d %H:%M", s.at) or "?"
+  _G.StaticPopup_Show("FARMPLANNER_DELETE_SESSION", string.format("%s, %s", s.itemName or "?", when))
+end
+
 local function getRow(i)
   local row = frame.rows[i]
   if row then return row end
@@ -158,6 +180,8 @@ local function getRow(i)
     x = x + c.width
   end
   frame.rows[i] = row
+  row.delete = FP.Widgets.IconButton(row, "Trash", 22, -2, 0, function() H.Delete(row.session) end,
+    "Delete this session", "RIGHT")
   return row
 end
 
