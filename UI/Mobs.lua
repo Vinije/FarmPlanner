@@ -23,6 +23,8 @@ local function rateText(a, n)
     return string.format("~%s/kill", FP.Session.FormatMoney(n.p * 10000))
   elseif a.discoverMode == "xp" then
     return string.format("~%.0f XP/kill", n.p)
+  elseif n.label == "skin" then
+    return "|cff40ff40" .. F.Chance(n.p or 1) .. "|r |cff9d9d9dskinning|r"
   elseif n.basis == "unverified" then
     return "|cffff8040unverified|r"
   elseif n.basis == "database" then
@@ -40,7 +42,11 @@ local function showTooltip(card)
   if n.count then
     GameTooltip:AddLine(string.format("%d spawn point%s", n.count, n.count == 1 and "" or "s"), 0.7, 0.7, 0.7)
   end
-  local drops = n.id and FP.Data.NpcItemList(n.id, 10) or {}
+  local skin = n.label == "skin"
+  if skin then
+    GameTooltip:AddDoubleLine("Skinning", F.Chance(n.p or 1), 0.7, 0.7, 0.7, 0.6, 1, 0.6)
+  end
+  local drops = n.id and not skin and FP.Data.NpcItemList(n.id, 10) or {}
   if #drops > 0 then
     GameTooltip:AddLine(" ")
     for _, d in ipairs(drops) do
@@ -211,12 +217,15 @@ local function headText(a)
   elseif a.discoverMode == "xp" then
     return string.format("|cff40c0ff~%.0f XP per hour|r  |cff9d9d9d%d spawns|r", a.xpPerHour or 0, a.spawns or 0)
   end
-  return string.format("|cff40ff40~%.0f per hour|r  |cff9d9d9d~%s per kill|r", a.perHour or 0, F.Chance(a.chance or 0))
+  return string.format("|cff40ff40~%.0f per hour|r  |cff9d9d9d~%s per %s|r", a.perHour or 0, F.Chance(a.chance or 0),
+    a.kind == "gather" and "skin" or "kill")
 end
 
--- Whether the area shows mob cards (a plain drop area, not a vendor, gathering spot, session or farm list stop).
+-- Whether the area shows mob cards: a drop area or a skinning area (not a vendor, node, session or farm list stop).
 function M.Eligible(a)
-  return a ~= nil and (a.kind == nil or a.kind == "drop") and not a.shopping and a.npcs ~= nil and #a.npcs > 0
+  if a == nil or a.shopping or a.npcs == nil or #a.npcs == 0 then return false end
+  if a.kind == "gather" then return a.npcs[1].label == "skin" end
+  return a.kind == nil or a.kind == "drop"
 end
 
 local function hasModel(model)

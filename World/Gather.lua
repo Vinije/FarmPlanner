@@ -96,14 +96,16 @@ function G.Sources(mapId, itemId)
   local skin = d.skin[itemId]
   if skin then
     local seen = {}
-    for npcStr, map in skin:gmatch("(%d+)%.(%d+)") do
+    for npcStr, map, chance in skin:gmatch("(%d+)%.(%d+)~?(%d*)") do
       local npc = tonumber(npcStr)
       if tonumber(map) == mapId and not seen[npc] then
         seen[npc] = true
         local b = getBeast(npc)
         local pins = b and onMap(b.pins, mapId)
         if pins and #pins > 0 then
-          out[#out + 1] = { kind = "skin", name = b.name, key = -npc, npc = npc, pins = pins, w = 1 }
+          -- the share of skinnings that give the item (1 when the data has no figure)
+          local w = tonumber(chance) and tonumber(chance) / 10000 or 1
+          out[#out + 1] = { kind = "skin", name = b.name, key = -npc, npc = npc, pins = pins, w = w }
         end
       end
     end

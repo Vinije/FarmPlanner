@@ -250,12 +250,15 @@ function UI.BuildSearch(f)
 
   -- what kind of items to list: everything, herbs, ore, skinning, vendor-sold, favourites, recent
   f.catDropdown = W.Dropdown(f, L.CAT_X, L.CAT_Y, L.CAT_W, Data.CATEGORIES, function(i)
+    local wasSkin = Data.CATEGORIES[state.catIdx].key == "skin"
     state.catIdx = i
     db().catIdx = i
     S.itemOpen = true
     S.zoneOpen = false
     f.zoneDrop:Hide()
     UI.RefreshItems()
+    -- Skinning changes which areas a search shows, so a search on screen is run again
+    if state.mode == "items" and state.item and wasSkin ~= (Data.CATEGORIES[i].key == "skin") then UI.Recompute() end
   end, "Only list items of one kind: herbs, ore, skinning, vendor-sold, your favourites or recent items.\nFishing is not available (no data source).")
   f.catDropdown:SetSelected(state.catIdx)
   f.catDropdown.onOpen = function()

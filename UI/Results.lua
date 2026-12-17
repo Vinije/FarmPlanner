@@ -102,6 +102,20 @@ function UI.RenderDetails()
   if UI.KeepFarmHidden then UI.KeepFarmHidden() end
 end
 
+-- With the Skinning kind picked, only skinning areas count: the normal drop rate of a skinnable item is not
+-- what the player gets from skinning, so drop and vendor areas are left out.
+local function onlySkinning(res)
+  if not res or Data.CATEGORIES[state.catIdx].key ~= "skin" then return res end
+  local areas, gathers = {}, 0
+  for _, a in ipairs(res.areas) do
+    local skin = a.kind == "gather" and a.npcs and a.npcs[1] and a.npcs[1].label == "skin"
+    if skin then areas[#areas + 1] = a; gathers = gathers + 1 end
+  end
+  if #areas == 0 then return res end
+  res.areas, res.vendors, res.drops, res.gathers = areas, 0, 0, gathers
+  return res
+end
+
 -- Runs the search for the current zone and item and shows the result.
 function UI.Recompute()
   if state.mode ~= "items" then
@@ -120,13 +134,13 @@ function UI.Recompute()
     if UI.IsAnywhere() then
       -- vendors show at once, the zone-by-zone search finishes over the next frames
       state.searchJob = Planner.FindAnywhereAsync(state.item.id, radius, state.filter, function(res)
-        state.result = res
-        if state.areaIdx > #res.areas then state.areaIdx = 1 end
+        state.result = onlySkinning(res)
+        if state.areaIdx > #state.result.areas then state.areaIdx = 1 end
         UI.RenderDetails()
         UI.PushToMap()
       end)
     else
-      state.result = Planner.FindInZone(state.zone.id, state.item.id, radius, state.filter)
+      state.result = onlySkinning(Planner.FindInZone(state.zone.id, state.item.id, radius, state.filter))
     end
   else
     state.result = nil

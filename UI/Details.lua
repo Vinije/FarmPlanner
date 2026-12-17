@@ -85,6 +85,13 @@ local function dropLines(state, a)
   return lines
 end
 
+-- A skinning area is shown by the mob cards like a drop area; this is the rest.
+local function skinLines(state, a)
+  local lines = dropLines(state, a)
+  lines[#lines] = "|cff9d9d9dBased on built-in skinning rates.|r"
+  return lines
+end
+
 local function gatherLines(state, a)
   local lines = efficiencyLines(state, a)
   local more = {
@@ -96,7 +103,8 @@ local function gatherLines(state, a)
   for _, l in ipairs(more) do lines[#lines + 1] = l end
   for i = 1, math.min(#a.npcs, 4) do
     local n = a.npcs[i]
-    local extra = n.label == "skin" and (", " .. F.Level(n) .. (n.elite and ", elite" or "")) or ""
+    local extra = n.label == "skin" and (", " .. F.Level(n) .. (n.elite and ", elite" or "")
+      .. (n.p and n.p < 1 and string.format(", %.1f%% per skin", n.p * 100) or "")) or ""
     lines[#lines + 1] = string.format("%s x%d  |cff7f9fbf(%s%s)|r", n.name, n.count, n.label or "node", extra)
   end
   if #a.npcs > 4 then lines[#lines + 1] = string.format("|cff9d9d9d... and %d more|r", #a.npcs - 4) end
@@ -409,10 +417,11 @@ function D.Text(state, a)
 
   local lines
   if a.kind == "vendor" then lines = vendorLines(a)
-  elseif a.kind == "gather" then lines = gatherLines(state, a)
+  elseif a.kind == "gather" then
+    lines = FP.Mobs.Eligible(a) and skinLines(state, a) or gatherLines(state, a)
   elseif a.kind == "session" then lines = sessionLines(a)
   else lines = dropLines(state, a) end
-  local drop = a.kind ~= "vendor" and a.kind ~= "gather" and a.kind ~= "session"
+  local drop = a.kind ~= "vendor" and a.kind ~= "gather" and a.kind ~= "session" or (a.kind == "gather" and FP.Mobs.Eligible(a))
   if drop then return table.concat(lines, "\n") end
   if a.kind ~= "vendor" and not a.discoverMode and state.item.id and state.item.id > 0 then
     lines[#lines + 1] = ""

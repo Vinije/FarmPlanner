@@ -46,6 +46,21 @@ test("the item kind is a drop-down: picking one saves it and lists those items",
   UI.HideDropdown()
 end)
 
+test("with the Skinning kind picked, only skinning areas are shown", function()
+  local skin
+  for i, c in ipairs(FP.Data.CATEGORIES) do if c.key == "skin" then skin = i end end
+  UI.state.catIdx = skin
+  UI.SelectZone({ id = 2482, name = "Zone" })
+  UI.SelectItem({ id = 8170, name = "Rugged Leather" })
+  local r = UI.state.result
+  ok(#r.areas > 0, "skinning areas found")
+  for _, a in ipairs(r.areas) do eq(a.kind, "gather") end
+  ok(FP.Mobs.Eligible(r.areas[1]), "a skinning area shows mob cards")
+  ok(UI.frame.mobPanel.cards[1].npc.id > 0, "the card has a creature id to load its model")
+  contains(UI.frame.mobPanel.cards[1].rate:GetText(), "skinning")
+  UI.state.catIdx = 1
+end)
+
 test("picking a zone and an item shows areas, details and a summary", function()
   UI.SelectZone(zoneRecord("Arathi Highlands"))
   UI.SelectItem({ id = 4306, name = "Silk Cloth" })

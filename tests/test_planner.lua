@@ -14,6 +14,15 @@ test("the data layer decodes zones, spawns and drops", function()
   ok(not Data.NpcDrops(900004, 4306), "Defias Bandit does not")
 end)
 
+test("a skinned item carries the skinning chance, not the normal drop chance", function()
+  local found
+  for _, s in ipairs(FP.Gather.Sources(2482, 8170)) do
+    if s.npc == 249224 then found = s end
+  end
+  ok(found and found.kind == "skin", "Child of Tortolla skins Rugged Leather")
+  ok(found and math.abs(found.w - 0.457) < 0.001, "with its 45.7% skinning chance")
+end)
+
 test("areas are found, shaped as a route, and ranked by items per hour", function()
   local r = Planner.Find(ZONE["Arathi Highlands"], 4306)
   ok(#r.areas >= 1, "at least one area")

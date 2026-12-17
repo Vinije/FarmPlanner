@@ -135,7 +135,7 @@ local function describeArea(grid, cell, cx, cy, radius, npcInfo, mapId, gather)
   for npc, count in pairs(perNpc) do
     local info = npcInfo[npc]
     npcs[#npcs + 1] = {
-      id = npc, name = info.name, p = info.p, hits = info.hits, kills = info.kills, basis = info.basis,
+      id = info.id or npc, name = info.name, p = info.p, hits = info.hits, kills = info.kills, basis = info.basis,
       level = info.level, lmin = info.lmin, lmax = info.lmax, ctype = info.ctype, caster = info.caster, ranged = info.ranged, elite = info.elite,
       count = count, contrib = count * info.p, label = info.label,
     }
@@ -307,7 +307,7 @@ function Planner.FindGather(mapId, itemId, radius, filter)
       local mob = Data.GetMobInfo(src.npc)
       if Data.PassesFilter(src.npc, filter and { minLevel = filter.minLevel, maxLevel = filter.maxLevel, noElite = filter.noElite, skipUnknown = filter.skipUnknown }) then
         info[src.key] = { name = src.name, p = src.w, hits = 0, kills = 0, level = mob.level, lmin = mob.lmin, lmax = mob.lmax,
-          elite = mob.elite, label = "skin" }
+          elite = mob.elite, label = "skin", id = src.npc, ctype = mob.ctype, caster = mob.caster, ranged = mob.ranged }
       end
     else
       info[src.key] = { name = src.name, p = src.w, hits = 0, kills = 0, label = src.kind }

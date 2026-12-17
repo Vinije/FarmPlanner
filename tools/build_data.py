@@ -129,8 +129,26 @@ class SpotSet:
         return ";".join("%d:%s" % (mp, "".join(enc_spot(x, y) for x, y in pts[mp])) for mp in sorted(pts) if pts[mp])
 
 
-def build_gather(src, fdb_build, header):
-    """Adds ForeverDB's herb, ore and skinning points to the baked GatherData.lua; nothing already there is removed."""
+def read_skinning(src):
+    """LootCodex's skinning tables: {item: [(npc, chance in percent)]}; empty when LootCodex is not installed."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(src))), "LootCodex", "LootCodexDB_Forever.lua")
+    if not os.path.isfile(path):
+        print("LootCodex not found, skinning chances skipped:", path)
+        return {}
+    text = read(path)
+    start = text.find("\nLootCodexDB_SkinningIndex = {")
+    if start < 0:
+        return {}
+    end = text.find("\n}\n", start)
+    out = {}
+    for item, body in re.findall(r'^    \[(\d+)\] = \{"[^"]*",\d,\{(.*)\}\},?$', text[start:end], re.M):
+        out[int(item)] = [(int(n), float(r)) for n, r in re.findall(r"\{(\d+),([\d.]+)\}", body)]
+    return out
+
+
+def build_gather(src, fdb_build, header, spawn):
+    """Adds ForeverDB's herb, ore and skinning points to the baked GatherData.lua; nothing already there is removed.
+    Skinning entries are "npc.map~chance" (chance in 1/10000) when LootCodex knows how often the beast gives the item."""
     text = read(os.path.join(DATA, "GatherData.lua"))
     nodes, skin, names = pairs(section(text, "nodes")), pairs(section(text, "skin")), pairs(section(text, "names"))
     objects, beasts = pairs(section(text, "objects")), pairs(section(text, "beasts"))
@@ -222,6 +240,28 @@ def build_gather(src, fdb_build, header):
                 beasts[npc] = "%s|%s" % (name, merged.encode())
                 stats["beasts"] += 1
                 stats["spots"] += sum(len(p) for p in fresh.values())
+
+    for item, rows in read_skinning(src).items():
+        keys, chance = [], {}
+        for m in re.finditer(r"(\d+)\.(\d+)(?:~(\d+))?", skin.get(item, "")):
+            keys.append((int(m.group(1)), int(m.group(2))))
+            if m.group(3):
+                chance[int(m.group(1))] = int(m.group(3))
+        for npc, rate in rows:
+            if npc in beasts:
+                maps = [int(p.split(":")[0]) for p in beasts[npc].split("|", 1)[1].split(";") if ":" in p]
+            elif rate >= 1 and npc in spawn and spawn[npc][1]:
+                maps = sorted(spawn[npc][1])
+                beasts[npc] = spawn[npc][0] + "|" + ";".join("%d:%s" % (mp, spawn[npc][1][mp]) for mp in maps)
+                stats["beasts"] += 1
+            else:
+                continue
+            for mp in maps:
+                if (npc, mp) not in keys:
+                    keys.append((npc, mp))
+            chance[npc] = max(1, int(round(rate * 100)))
+        if keys:
+            skin[item] = ",".join("%d.%d%s" % (n, mp, "~%d" % chance[n] if n in chance else "") for n, mp in keys)
 
     out = [header, "local _, FP = ...\n", "FP.GatherData = {\nnodes = {\n"]
     for title, tbl in (("nodes", None), ("skin", skin), ("names", names), ("objects", objects), ("beasts", beasts)):
@@ -591,7 +631,7 @@ def main():
     head = [header, "local _, FP = ...\n"]
 
     recipes = build_recipes(src, header, item_names)
-    gather = build_gather(src, fdb_build, header)
+    gather = build_gather(src, fdb_build, header, spawn)
     market = build_market(src, header, set(item_names))
 
     out = head + ["FP.DropData = {\nitems = {\n"]
