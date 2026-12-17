@@ -89,10 +89,16 @@ function F.Card(i, a)
     return a.zoneName, rate
   end
   if a.btn and not a.chance then return a.btn, "" end
+  local source = a.kind == "gather" and (FP.Mobs.Eligible(a) and "skin" or "node") or "drop"
+  local chanceText = a.chance and source ~= "node" and (F.Chance(a.chance) .. " " .. source) or nil
+  local rateText = a.perHour and string.format("~%.0f/h", a.perHour) or nil
+  if way then
+    if source == "node" then return title .. (rateText and ("  " .. rateText) or ""), way end
+    if chanceText then return title .. "  " .. chanceText, way end
+  end
   local parts = {}
-  if a.chance then parts[#parts + 1] = F.Chance(a.chance) .. " drop" end
-  if a.perHour then parts[#parts + 1] = string.format("~%.0f/h", a.perHour) end
-  if way and a.chance then return title .. "  " .. F.Chance(a.chance), way end
+  if chanceText then parts[#parts + 1] = chanceText end
+  if rateText then parts[#parts + 1] = rateText end
   return title, table.concat(parts, "  ?  ")
 end
 
@@ -103,7 +109,7 @@ function F.AreaTooltip(a)
   if a.kind == "vendor" then
     return string.format("%s - %s (%s)", a.vendor.name, F.ZoneName(a), F.Distance(a.distance))
   elseif a.kind == "gather" then
-    return string.format("Gathering - %s", F.ZoneName(a))
+    return string.format("%s - %s", FP.Mobs.Eligible(a) and "Skinning" or "Gathering", F.ZoneName(a))
   end
   if a.discoverMode then return string.format("%s - %s", F.ZoneName(a), a.btn or "") end
   return string.format("%s - %s", F.ZoneName(a), F.Chance(a.chance))

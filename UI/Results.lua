@@ -10,6 +10,7 @@ local state = UI.state
 
 local EDIT_ICON = "Interface\\Icons\\INV_Feather_05"
 local DONE_ICON = "Interface\\RaidFrame\\ReadyCheck-Ready"
+local DETAILS_TEXT_W = L.DETAILS_W - 4
 -- Selects result number i (from a button or a marker on the preview).
 function UI.SelectArea(i)
   state.areaIdx = i
@@ -52,7 +53,9 @@ function UI.RenderDetails()
   local editing = lists and state.editing
   f.mapButton:SetEnabled(hasArea and not editing)
   f.goButton:SetEnabled(hasArea and not editing)
-  f.startButton:SetEnabled(hasArea and state.item ~= nil and a.kind ~= "vendor" and a.kind ~= "npc" and not editing)
+  local running = UI.SessionRunning()
+  f.startButton:SetIcon(running and "Stop" or "Play")
+  f.startButton:SetEnabled(running or (hasArea and state.item ~= nil and a.kind ~= "vendor" and a.kind ~= "npc" and not editing))
   -- the star favourites the item, or the farm list in the lists mode; the ranking modes have nothing to favourite
   local favOk = state.item ~= nil and (state.mode == "items" or (lists and state.item.list ~= nil))
   f.favButton:SetEnabled(favOk)
@@ -95,27 +98,55 @@ function UI.RenderDetails()
   f.detailsH = full - off
   f.detailsScroll:ClearAllPoints()
   f.detailsScroll:SetPoint("TOPLEFT", L.RIGHT, top - off)
-  f.detailsScroll:SetSize(L.DETAILS_W - 26, f.detailsH)
+  f.detailsScroll:SetSize(DETAILS_TEXT_W, f.detailsH)
   if not showMobs and f.mobPanel then f.mobPanel:Hide() end
   f.details:SetText(nav and Details.NavText(state, a) or Details.Text(state, a))
   UI.FitDetails(nav and "nav" or (a and tostring(state.areaIdx) or ""))
   if UI.KeepFarmHidden then UI.KeepFarmHidden() end
 end
 
--- With the Skinning kind picked, only skinning areas count: the normal drop rate of a skinnable item is not
--- what the player gets from skinning, so drop and vendor areas are left out.
-local function onlySkinning(res)
-  if not res or Data.CATEGORIES[state.catIdx].key ~= "skin" then return res end
-  local areas, gathers = {}, 0
+-- Orders one search result by the kind of item picked.
+-- Herbs, ore, skinning: the gathering areas come first, then drops and vendors; Skinning leaves those out, as the
+-- normal drop rate of a skinnable item is not what skinning gives.
+-- Every source: vendors that are out of stock go (unless no vendor is left), then the best chance comes first.
+local function arrange(res)
+  if not res then return res end
+  local key = Data.CATEGORIES[state.catIdx].key
+  if key ~= "skin" and key ~= "herb" and key ~= "ore" then
+    local kept = {}
+    for _, a in ipairs(res.areas) do
+      if not (a.kind == "vendor" and a.status == "out") then kept[#kept + 1] = a end
+    end
+    local vendors = 0
+    for _, a in ipairs(kept) do if a.kind == "vendor" then vendors = vendors + 1 end end
+    if vendors > 0 or (res.vendors or 0) == 0 then res.areas, res.vendors = kept, vendors end
+    local order = {}
+    for i, a in ipairs(res.areas) do order[a] = i end
+    local function score(a)
+      if a.kind == "vendor" then return a.status == "confirmed" and 1 or 0.999 end
+      return a.chance or 0
+    end
+    table.sort(res.areas, function(a, b)
+      local sa, sb = score(a), score(b)
+      if sa ~= sb then return sa > sb end
+      return order[a] < order[b]
+    end)
+    return res
+  end
+  local first, rest = {}, {}
   for _, a in ipairs(res.areas) do
     local skin = a.kind == "gather" and a.npcs and a.npcs[1] and a.npcs[1].label == "skin"
-    if skin then areas[#areas + 1] = a; gathers = gathers + 1 end
+    if a.kind == "gather" and (key ~= "skin" or skin) then first[#first + 1] = a else rest[#rest + 1] = a end
   end
-  if #areas == 0 then return res end
-  res.areas, res.vendors, res.drops, res.gathers = areas, 0, 0, gathers
+  if #first == 0 then return res end
+  if key == "skin" then
+    res.areas, res.vendors, res.drops, res.gathers = first, 0, 0, #first
+    return res
+  end
+  for _, a in ipairs(rest) do first[#first + 1] = a end
+  res.areas = first
   return res
 end
-
 -- Runs the search for the current zone and item and shows the result.
 function UI.Recompute()
   if state.mode ~= "items" then
@@ -134,13 +165,13 @@ function UI.Recompute()
     if UI.IsAnywhere() then
       -- vendors show at once, the zone-by-zone search finishes over the next frames
       state.searchJob = Planner.FindAnywhereAsync(state.item.id, radius, state.filter, function(res)
-        state.result = onlySkinning(res)
+        state.result = arrange(res)
         if state.areaIdx > #state.result.areas then state.areaIdx = 1 end
         UI.RenderDetails()
         UI.PushToMap()
       end)
     else
-      state.result = onlySkinning(Planner.FindInZone(state.zone.id, state.item.id, radius, state.filter))
+      state.result = arrange(Planner.FindInZone(state.zone.id, state.item.id, radius, state.filter))
     end
   else
     state.result = nil
@@ -186,6 +217,12 @@ function UI.FitDetails(key)
   end
 end
 
+-- Whether a farming session is counting (or paused), as opposed to none or one still waiting for you to arrive.
+function UI.SessionRunning()
+  local s = FP.Session.State()
+  return s == "running" or s == "paused"
+end
+
 -- The "Start session" button: counts from now, without travelling first.
 function UI.StartSessionHere()
   local a = UI.CurrentArea()
@@ -216,16 +253,22 @@ function UI.BuildResults(f)
   f.summary:SetJustifyH("LEFT")
   f.summary:SetJustifyV("TOP")
 
-  -- the details scroll: they are longer than the panel
+  -- the details scroll with the mouse wheel; the scroll bar is hidden to leave the room to the text
   f.detailsScroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+  local bar = f.detailsScroll.ScrollBar
+  if type(bar) == "table" and bar.Hide then
+    bar:Hide()
+    bar.Show = function() end
+  end
+  f.detailsScroll:EnableMouseWheel(true)
   f.detailsScroll:SetPoint("TOPLEFT", x, L.DETAILS_Y)
-  f.detailsScroll:SetSize(L.DETAILS_W - 26, L.DETAILS_H)
+  f.detailsScroll:SetSize(DETAILS_TEXT_W, L.DETAILS_H)
   f.detailsContent = CreateFrame("Frame", nil, f.detailsScroll)
-  f.detailsContent:SetSize(L.DETAILS_W - 26, L.DETAILS_H)
+  f.detailsContent:SetSize(DETAILS_TEXT_W, L.DETAILS_H)
   f.detailsScroll:SetScrollChild(f.detailsContent)
   f.details = f.detailsContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   f.details:SetPoint("TOPLEFT", 0, 0)
-  f.details:SetWidth(L.DETAILS_W - 26)
+  f.details:SetWidth(DETAILS_TEXT_W)
   f.details:SetJustifyH("LEFT")
   f.details:SetJustifyV("TOP")
   f.details:SetSpacing(2)
@@ -253,7 +296,7 @@ function UI.BuildResults(f)
     return W.IconButton(f, icon, L.MAIN_BTN, bx, L.BOTTOM_BTN_Y, onClick, tip, "BOTTOMLEFT")
   end
   local side = L.SECTION_SIDE
-  local first = side.x + (side.w - (2 * L.MAIN_BTN + L.MAIN_BTN_GAP)) / 2
+  local first = side.x + (side.w - (3 * L.MAIN_BTN + 2 * L.MAIN_BTN_GAP)) / 2
   f.mapButton = actionButton("MapPin", first, function()
     local a = UI.CurrentArea()
     if not a then return end
@@ -266,9 +309,15 @@ function UI.BuildResults(f)
     end
     return "Navigate: sends the selected place to your navigation addon (Shortest Path Forever, TomTom or the map pin, see Settings > General). The session starts when you arrive."
   end)
+  -- plays when no session runs, stops the running one
+  f.startButton = actionButton("Play", first + 2 * (L.MAIN_BTN + L.MAIN_BTN_GAP), function()
+    if UI.SessionRunning() then FP.Session.Stop() else UI.StartSessionHere() end
+  end, function()
+    if UI.SessionRunning() then return "Stop the running farming session and save it to the history." end
+    return "Start session: start counting a farming session right now (time, drops, xp and gold) without travelling first. You can also stop and start it from the Session HUD."
+  end)
 
-  -- smaller buttons under the result buttons
-  local y = L.ACTION_Y
+  -- the farm list editor and favourite buttons sit in the right column's corner
   f.stopNav = W.CloseButton(f, -54, -74, L.FAV_SIZE, function() UI.StopNavigation() end, "Stop navigating and go back to the details")
   f.stopNav:Hide()
   f.editButton = W.IconButton(f, EDIT_ICON, L.FAV_SIZE, -54, -74, function() UI.EditList(not state.editing) end,
@@ -288,6 +337,4 @@ function UI.BuildResults(f)
     UI.RenderDetails()
     if Data.CATEGORIES[state.catIdx].key == "fav" then UI.FiltersChanged() end
   end, "Favourite this item. Click again to remove it. Use the Favourites category next to the search box to find it quickly.", "TOPRIGHT")
-  f.startButton = W.Button(f, "Start session", L.SECTION_RESULTS.x + (L.SECTION_RESULTS.w - 110) / 2, y, 110, 22, UI.StartSessionHere,
-    "Start counting a farming session right now (time, drops, xp and gold) without travelling first. You can also stop and start it from the Session HUD.")
 end

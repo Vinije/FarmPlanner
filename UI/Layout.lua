@@ -16,15 +16,14 @@ FP.Layout = {
   DROPDOWN_Y = -110, ZONE_DROP_W = 200, ITEM_DROP_W = 340, DROP_H = 262,
   ITEM_DROP_X = 214, ZONE_DROP_X = 12,
   MAP_Y = -116, MAP_W = 792, MAP_H = 440,
-  AREA_BTN_X = 14, AREA_BTN_Y = -576, AREA_BTN_W = 196, AREA_BTN_H = 38, AREA_BTN_COL = 199, AREA_BTN_ROW = 41, AREA_BTN_COLS = 4, AREA_BTN_COUNT = 4,
-  ACTION_Y = -644,
+  AREA_BTN_X = 78, AREA_BTN_Y = -589, AREA_BTN_W = 162, AREA_BTN_H = 32, AREA_BTN_COL = 166, AREA_BTN_ROW = 34, AREA_BTN_COLS = 4, AREA_BTN_COUNT = 8,
 
   -- right column: summary, filters, details, bottom buttons
   RIGHT = 830,
   SUMMARY_Y = -94,
   FILTER_Y = -126,
   DETAILS_Y = -214, DETAILS_Y_LISTS = -150, DETAILS_W = 300, DETAILS_H = 420,
-  BOTTOM_BTN_Y = 16, MAIN_BTN = 44, MAIN_BTN_GAP = 16,   -- Navigate and Show on map, centred at the bottom of the side column
+  BOTTOM_BTN_Y = 25, MAIN_BTN = 44, MAIN_BTN_GAP = 16,   -- Navigate and Show on map, centred at the bottom of the side column
   FAV_SIZE = 30,
 
   -- header: logo and name on a dark strip
