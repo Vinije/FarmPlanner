@@ -5,7 +5,7 @@ local ADDON, FP = ...
 -- to the real world map.
 local UI, L, Map, F = FP.UI, FP.Layout, FP.Map, FP.UIFormat
 
-local BLOB = "Interface\\AddOns\\FarmPlanner\\Media\\Blob.tga"
+local BLOB = FP.Theme.TEX.BLOB
 
 local function marker(i)
   local art = UI.frame.previewArt
@@ -80,6 +80,7 @@ function UI.RefreshArt()
   f.preview:SetSize(w + 6, h + 6)
   f.preview:ClearAllPoints()
   f.preview:SetPoint("TOPLEFT", L.LEFT + (L.MAP_W - w) / 2, L.MAP_Y)
+  UI.LayoutCards(f, L.LEFT + (L.MAP_W - w) / 2, w + 6)
   art.clip:SetSize(w, h)
   if ok then
     art.map:ClearAllPoints()

@@ -65,10 +65,10 @@ local function build()
   f:SetScript("OnDragStart", function(self) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
   f:SetBackdrop({
-    bgFile = "Interface/Tooltips/UI-Tooltip-Background",
+    bgFile = FP.Theme.TEX.PANEL_BG,
     tile = true, tileSize = 16,
   })
-  f:SetBackdropColor(0.045, 0.047, 0.058, 0.98)
+  f:SetBackdropColor(unpack(FP.Theme.HISTORY))
   FP.Widgets.GoldFrame(f)
   f:Hide()
   table.insert(UISpecialFrames, "FarmPlannerHistoryFrame")
@@ -154,10 +154,10 @@ local function getRow(i)
   if row then return row end
   row = CreateFrame("Button", nil, frame.content)
   row:SetSize(712, ROW_H)
-  row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+  row:SetHighlightTexture(FP.Theme.TEX.ROW_HIGHLIGHT, "ADD")
   row.sel = row:CreateTexture(nil, "BACKGROUND", nil, 1)
   row.sel:SetAllPoints()
-  row.sel:SetColorTexture(0.2, 0.6, 1, 0.35)
+  row.sel:SetColorTexture(unpack(FP.Theme.SELECT))
   row.sel:Hide()
   row:SetScript("OnClick", function(self)
     selected = self.session
@@ -167,7 +167,8 @@ local function getRow(i)
   row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
   row.bg = row:CreateTexture(nil, "BACKGROUND")
   row.bg:SetAllPoints()
-  row.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.05 or 0)
+  row.bg:SetColorTexture(unpack(FP.Theme.STRIPE))
+  if i % 2 ~= 0 then row.bg:SetAlpha(0) end
   row.cells = {}
   local x = 4
   for _, c in ipairs(COLS) do

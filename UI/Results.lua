@@ -8,8 +8,8 @@ local Data, Planner, Map, Jobs = FP.Data, FP.Planner, FP.Map, FP.Jobs
 local F, Details = FP.UIFormat, FP.Details
 local state = UI.state
 
-local EDIT_ICON = "Interface\\Icons\\INV_Feather_05"
-local DONE_ICON = "Interface\\RaidFrame\\ReadyCheck-Ready"
+local EDIT_ICON = FP.Theme.TEX.EDIT_ICON
+local DONE_ICON = FP.Theme.TEX.DONE_ICON
 local DETAILS_TEXT_W = L.DETAILS_W - 4
 -- Selects result number i (from a button or a marker on the preview).
 function UI.SelectArea(i)
@@ -27,26 +27,73 @@ function UI.RefreshProgress()
   end
 end
 
+-- Index of the first card shown, kept inside the results; the result and the selection pull it into view.
+local function cardOffset(f)
+  local count = state.result and #state.result.areas or 0
+  local per = L.CARD_COUNT
+  local off = f.cardOffset or 0
+  if state.result ~= f.cardsFor then
+    f.cardsFor, f.cardsIdx, off = state.result, nil, 0
+  end
+  if state.areaIdx ~= f.cardsIdx then
+    f.cardsIdx = state.areaIdx
+    if state.areaIdx < off + 1 then off = state.areaIdx - 1
+    elseif state.areaIdx > off + per then off = state.areaIdx - per end
+  end
+  f.cardOffset = math.max(0, math.min(off, count - per))
+  return f.cardOffset, count
+end
+
+-- Moves the row of cards by one page (dir -1 or 1).
+function UI.PageCards(dir)
+  local f = UI.frame
+  f.cardOffset = (f.cardOffset or 0) + dir * L.CARD_COUNT
+  UI.RenderDetails()
+end
+
+-- The rate line under the actions: what the player's own sessions here gave.
+local function personalLine(a)
+  if not (a and state.item and state.item.id and state.item.id > 0 and a.mapId) or a.kind == "vendor" or a.kind == "npc" then
+    return ""
+  end
+  local rate, n = Planner.Measured(state.item.id, a.mapId)
+  if not rate then return "|cff9d9d9dNo recorded sessions here yet|r" end
+  return string.format("Your average: |cff40c0ff~%.0f/hr|r (%d recorded session%s)", rate, n, n == 1 and "" or "s")
+end
+
 -- Updates every widget that depends on the selected item and result.
 function UI.RenderDetails()
   local f = UI.frame
   local a = UI.CurrentArea()
 
   f.summary:SetText(Details.Summary(state))
+  f.personal:SetText(personalLine(a))
 
+  local off, count = cardOffset(f)
   for i, b in ipairs(f.areaButtons) do
-    local area = state.result and state.result.areas[i]
+    local idx = off + i
+    local area = state.result and state.result.areas[idx]
     if area then
-      b.title:SetText((F.Card(i, area)))
-      b.sub:SetText(select(2, F.Card(i, area)))
-      b.num:SetText(i)
-      b:SetAreaColor(FP.RouteView.AreaStyle(area, i == state.areaIdx, true))
+      local title, place, stat, travel = F.CardLines(idx, area)
+      b.title:SetText(title)
+      b.place:SetText(place)
+      b.stat:SetText(stat)
+      b.travel:SetText(travel)
+      b.num:SetText(idx)
+      b.index = idx
+      b:SetAreaColor(FP.RouteView.AreaStyle(area, idx == state.areaIdx, true))
       b:Show()
-      b:SetSelected(i == state.areaIdx)
+      b:SetSelected(idx == state.areaIdx)
     else
+      b.index = nil
       b:Hide()
     end
   end
+  local paged = count > L.CARD_COUNT
+  f.prevCards:SetShown(paged)
+  f.nextCards:SetShown(paged)
+  f.prevCards:SetEnabled(off > 0)
+  f.nextCards:SetEnabled(off + L.CARD_COUNT < count)
 
   local hasArea = a ~= nil
   local lists = state.mode == "lists"
@@ -54,7 +101,7 @@ function UI.RenderDetails()
   f.mapButton:SetEnabled(hasArea and not editing)
   f.goButton:SetEnabled(hasArea and not editing)
   local running = UI.SessionRunning()
-  f.startButton:SetIcon(running and "Stop" or "Play")
+  f.startButton:SetText(running and "Stop Session" or "Start Session")
   f.startButton:SetEnabled(running or (hasArea and state.item ~= nil and a.kind ~= "vendor" and a.kind ~= "npc" and not editing))
   -- the star favourites the item, or the farm list in the lists mode; the ranking modes have nothing to favourite
   local favOk = state.item ~= nil and (state.mode == "items" or (lists and state.item.list ~= nil))
@@ -82,22 +129,20 @@ function UI.RenderDetails()
   f.stopNav:SetShown(nav ~= nil)
   f.editButton:SetShown(lists and state.item ~= nil and state.item.list ~= nil and nav == nil)
   f.editButton:SetIcon(editing and DONE_ICON or EDIT_ICON)
-  -- the mob filters mean nothing for a farm list, so the details move up into their place
-  local compact = lists or state.mode == "npcs"
-  UI.ShowFilters(not compact)
-  local top = compact and L.DETAILS_Y_LISTS or L.DETAILS_Y
-  local full = L.DETAILS_H + (L.DETAILS_Y - top)
+  -- the mob filters mean nothing for a farm list or an NPC
+  UI.ShowFilters(not (lists or state.mode == "npcs"))
+  local top = L.DETAILS_Y
   f.listEditor:ClearAllPoints()
   f.listEditor:SetPoint("TOPLEFT", L.RIGHT, top)
   f.listEditor:SetShown(editing == true)
   f.detailsScroll:SetShown(not editing)
   local showMobs = not editing and nav == nil and FP.Mobs.Update(f, state, a)
-  local off = showMobs and (f.mobPanel.height + 6) or 0
+  local mobsH = showMobs and (f.mobPanel.height + 6) or 0
   f.mobPanel:ClearAllPoints()
   f.mobPanel:SetPoint("TOPLEFT", L.RIGHT, top)
-  f.detailsH = full - off
+  f.detailsH = L.DETAILS_H - mobsH
   f.detailsScroll:ClearAllPoints()
-  f.detailsScroll:SetPoint("TOPLEFT", L.RIGHT, top - off)
+  f.detailsScroll:SetPoint("TOPLEFT", L.RIGHT, top - mobsH)
   f.detailsScroll:SetSize(DETAILS_TEXT_W, f.detailsH)
   if not showMobs and f.mobPanel then f.mobPanel:Hide() end
   f.details:SetText(nav and Details.NavText(state, a) or Details.Text(state, a))
@@ -243,6 +288,24 @@ function UI.StartSessionHere()
   end
   UI.Chat("session started for " .. state.item.name .. ". Stop it with the HUD or /farm stop.")
 end
+-- Stretches the row of cards and its two arrows over the map preview, which starts at x and is width wide (the map
+-- keeps its proportions, so the preview changes size from zone to zone).
+function UI.LayoutCards(f, x, width)
+  if not f.prevCards then return end
+  local gap = L.CARD_GAP
+  local cardW = math.max(100, math.floor((width - 2 * (L.ARROW_W + gap) - (L.CARD_COUNT - 1) * gap) / L.CARD_COUNT))
+  f.prevCards:ClearAllPoints()
+  f.prevCards:SetPoint("TOPLEFT", x, L.CARD_Y)
+  f.nextCards:ClearAllPoints()
+  f.nextCards:SetPoint("TOPLEFT", x + width - L.ARROW_W, L.CARD_Y)
+  local start = x + L.ARROW_W + gap + (width - 2 * (L.ARROW_W + gap) - L.CARD_COUNT * cardW - (L.CARD_COUNT - 1) * gap) / 2
+  for i, b in ipairs(f.areaButtons) do
+    b:SetWidth(cardW)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", start + (i - 1) * (cardW + gap), L.CARD_Y)
+  end
+end
+
 function UI.BuildResults(f)
   local x = L.RIGHT
 
@@ -274,14 +337,14 @@ function UI.BuildResults(f)
   f.details:SetSpacing(2)
   FP.Mobs.Build(f)
 
-  -- one card per result: the destination icon, the place or vendor and what it yields
+  -- one card per result, four at a time; the arrows at the sides page through the rest
   f.areaButtons = {}
-  for i = 1, L.AREA_BTN_COUNT do
-    local col, row = (i - 1) % L.AREA_BTN_COLS, math.floor((i - 1) / L.AREA_BTN_COLS)
-    local b = W.Card(f, L.AREA_BTN_X + col * L.AREA_BTN_COL, L.AREA_BTN_Y - row * L.AREA_BTN_ROW,
-      L.AREA_BTN_W, L.AREA_BTN_H, function() UI.SelectArea(i) end)
+  for i = 1, L.CARD_COUNT do
+    local b = W.Card(f, L.CARD_X + (i - 1) * (L.CARD_W + L.CARD_GAP), L.CARD_Y, L.CARD_W, L.CARD_H, function(self)
+      if self.index then UI.SelectArea(self.index) end
+    end)
     b:SetScript("OnEnter", function(self)
-      local a = state.result and state.result.areas[i]
+      local a = state.result and state.result.areas[self.index or 0]
       if not a then return end
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
       GameTooltip:SetText(F.AreaTooltip(a))
@@ -290,32 +353,40 @@ function UI.BuildResults(f)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     f.areaButtons[i] = b
   end
+  f.prevCards = W.ArrowButton(f, "prev", L.ARROW_LEFT_X, L.CARD_Y, L.ARROW_W, L.CARD_H, function() UI.PageCards(-1) end,
+    "Previous destinations")
+  f.nextCards = W.ArrowButton(f, "next", L.ARROW_RIGHT_X, L.CARD_Y, L.ARROW_W, L.CARD_H, function() UI.PageCards(1) end,
+    "More destinations")
+  UI.LayoutCards(f, L.LEFT, L.MAP_W + 6)
 
-  -- icon buttons at the bottom of the right column (the tooltip says what they do)
-  local function actionButton(icon, bx, onClick, tip)
-    return W.IconButton(f, icon, L.MAIN_BTN, bx, L.BOTTOM_BTN_Y, onClick, tip, "BOTTOMLEFT")
+  -- the personal rate and the three actions at the bottom of the right column (the tooltip says what they do)
+  f.personal = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.personal:SetPoint("BOTTOMLEFT", x, L.PERSONAL_Y)
+  f.personal:SetWidth(L.DETAILS_W)
+  f.personal:SetJustifyH("LEFT")
+  local function actionButton(slot, text, onClick, tip, primary)
+    return W.ActionButton(f, text, x + slot * (L.ACTION_W + L.ACTION_GAP), L.ACTION_Y, L.ACTION_W, L.ACTION_H, onClick, tip,
+      "BOTTOMLEFT", primary)
   end
-  local side = L.SECTION_SIDE
-  local first = side.x + (side.w - (3 * L.MAIN_BTN + 2 * L.MAIN_BTN_GAP)) / 2
-  f.mapButton = actionButton("MapPin", first, function()
+  f.mapButton = actionButton(0, "Mark on Map", function()
     local a = UI.CurrentArea()
     if not a then return end
     UI.PushToMap()
     Map.OpenZone(a.mapId)
   end, "Show on the world map: opens the map at the selected area and marks it.")
-  f.goButton = actionButton("Navigate", first + L.MAIN_BTN + L.MAIN_BTN_GAP, UI.StartNavigation, function()
+  f.goButton = actionButton(1, "Navigate", UI.StartNavigation, function()
     if state.mode == "lists" then
       return "Plan farm list: go to the selected stop of the plan. When it is done the next stop is planned from where you are and navigation starts by itself. Uses your navigation addon (Shortest Path Forever, TomTom or the map pin)."
     end
     return "Navigate: sends the selected place to your navigation addon (Shortest Path Forever, TomTom or the map pin, see Settings > General). The session starts when you arrive."
   end)
-  -- plays when no session runs, stops the running one
-  f.startButton = actionButton("Play", first + 2 * (L.MAIN_BTN + L.MAIN_BTN_GAP), function()
+  -- starts when no session runs, stops the running one
+  f.startButton = actionButton(2, "Start Session", function()
     if UI.SessionRunning() then FP.Session.Stop() else UI.StartSessionHere() end
   end, function()
     if UI.SessionRunning() then return "Stop the running farming session and save it to the history." end
     return "Start session: start counting a farming session right now (time, drops, xp and gold) without travelling first. You can also stop and start it from the Session HUD."
-  end)
+  end, true)
 
   -- the farm list editor and favourite buttons sit in the right column's corner
   f.stopNav = W.CloseButton(f, -54, -74, L.FAV_SIZE, function() UI.StopNavigation() end, "Stop navigating and go back to the details")

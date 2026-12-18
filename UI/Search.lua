@@ -123,7 +123,7 @@ function UI.HideDropdown()
     f.dropdown:Hide()
     f.zoneDrop:Hide()
     if f.catDropdown then f.catDropdown:Close() end
-    if f.modeDropdown then f.modeDropdown:Close() end
+    if f.filterPop then f.filterPop:Hide() end
   end
 end
 
@@ -236,18 +236,6 @@ function UI.BuildSearch(f)
     end
   end)
 
-  -- what to look for: items, farm lists, or the best gold or xp per hour
-  f.modeDropdown = W.Dropdown(f, L.MODE_X, L.MODE_Y, L.MODE_W, UI.MODES, function(i)
-    UI.SetMode(UI.MODES[i].key)
-  end, "Items: find where to get an item.\nFarm lists: plan and edit your lists of items to farm.\nNPCs: find a vendor, trainer, quest giver or creature by name and go to it.")
-  f.modeDropdown:SetSelected(1)
-  f.modeDropdown.onOpen = function()
-    S.itemOpen, S.zoneOpen = false, false
-    f.dropdown:Hide()
-    f.zoneDrop:Hide()
-    f.catDropdown:Close()
-  end
-
   -- what kind of items to list: everything, herbs, ore, skinning, vendor-sold, favourites, recent
   f.catDropdown = W.Dropdown(f, L.CAT_X, L.CAT_Y, L.CAT_W, Data.CATEGORIES, function(i)
     local wasKey = Data.CATEGORIES[state.catIdx].key
@@ -265,7 +253,7 @@ function UI.BuildSearch(f)
     S.itemOpen, S.zoneOpen = false, false
     f.dropdown:Hide()
     f.zoneDrop:Hide()
-    f.modeDropdown:Close()
+    if f.filterPop then f.filterPop:Hide() end
   end
   f.catButton = f.catDropdown.button
 
@@ -299,15 +287,16 @@ function UI.BuildSearch(f)
   -- click anywhere else closes the drop-downs (edit boxes keep focus on clicks elsewhere, so poll the mouse)
   local closer = CreateFrame("Frame", nil, f)
   closer:SetScript("OnUpdate", function()
-    if not (f.dropdown:IsShown() or f.zoneDrop:IsShown() or f.catDropdown.popup:IsShown() or f.modeDropdown.popup:IsShown()) then return end
+    local pop = f.filterPop
+    if not (f.dropdown:IsShown() or f.zoneDrop:IsShown() or f.catDropdown.popup:IsShown() or (pop and pop:IsShown())) then return end
     if not IsMouseButtonDown("LeftButton") then return end
     if f.dropdown:IsMouseOver() or f.zoneDrop:IsMouseOver() or f.itemSearch:IsMouseOver()
-      or f.zoneSearch:IsMouseOver() or f.catDropdown:IsMouseOver() or f.modeDropdown:IsMouseOver() then return end
+      or f.zoneSearch:IsMouseOver() or f.catDropdown:IsMouseOver() then return end
+    if pop and (pop:IsMouseOver() or f.levelPill:IsMouseOver() or f.typeDropdown:IsMouseOver()
+      or f.styleDropdown:IsMouseOver() or f.bandDropdown:IsMouseOver()) then return end
     f.itemSearch:ClearFocus()
     f.zoneSearch:ClearFocus()
     UI.HideDropdown()
-    f.catDropdown:Close()
-    f.modeDropdown:Close()
     UI.SetZoneText(state.zone)
   end)
 end

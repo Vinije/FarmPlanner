@@ -15,6 +15,16 @@ local BANDS = {
   { key = "red", text = "|cffff2626Red|r (very hard)" },
 }
 
+-- The text of the level chip: the range typed or picked, with a plus when a type or style filter is also on.
+local function levelText(flt)
+  local text
+  if flt.minLevel and flt.maxLevel then text = flt.minLevel .. "-" .. flt.maxLevel
+  elseif flt.minLevel then text = flt.minLevel .. "+"
+  elseif flt.maxLevel then text = "up to " .. flt.maxLevel
+  else text = "any" end
+  return "Level: " .. text .. ((flt.type or flt.style) and " +" or "")
+end
+
 -- Shows the current filter values on the widgets.
 function UI.RefreshFilterWidgets()
   local f, flt = UI.frame, state.filter
@@ -30,8 +40,10 @@ function UI.RefreshFilterWidgets()
     if flt.minLevel == lo and flt.maxLevel == hi then sel = i + 1 end
   end
   f.bandDropdown:SetSelected(sel)
+  f.levelPill:SetText(levelText(flt))
+  f.levelPill:SetChecked(flt.minLevel ~= nil or flt.maxLevel ~= nil or flt.type ~= nil or flt.style ~= nil)
   f.eliteCheck:SetChecked(flt.noElite == true)
-  f.unknownCheck:SetChecked(flt.skipUnknown == true)
+  flt.skipUnknown = nil
 end
 
 -- Call after changing state.filter: saves it, refreshes the item list and recomputes the results.
@@ -42,37 +54,44 @@ function UI.FiltersChanged()
   UI.Recompute()
 end
 
+-- The chips at the end of the search row: the mob level (which opens the rest of the mob filters below it), hide
+-- mob level, hide elites. Mobs of unknown level are always hidden.
 function UI.BuildFilters(f)
-  local x, y = L.RIGHT, L.FILTER_Y
+  local pop = W.Popup(f, L.FILTER_POP_W, L.FILTER_POP_H, L.LEVEL_X, L.DROPDOWN_Y)
+  f.filterPop = pop
 
-  local DD_W, DD_GAP = 120, 8
-  local first = L.SECTION_SIDE.x + (L.SECTION_SIDE.w - (2 * DD_W + DD_GAP)) / 2
+  f.levelPill = W.Pill(f, "Level: any", L.LEVEL_X, L.PILL_Y, L.LEVEL_W, L.PILL_H, false, function()
+    if pop:IsShown() then
+      pop:Hide()
+    else
+      UI.HideDropdown()
+      pop:Show()
+    end
+  end, "Mob level, creature type and fighting style of the mobs to farm. Lit when one of them is set.")
+
   local typeOptions = { { text = "Any type" } }
   for _, t in ipairs(Data.TYPES) do typeOptions[#typeOptions + 1] = { text = t } end
-  f.typeDropdown = W.Dropdown(f, first, y, DD_W, typeOptions, function(i)
+  local DD_W = 104
+  f.typeDropdown = W.Dropdown(pop, 10, -70, DD_W, typeOptions, function(i)
     state.filter.type = Data.TYPES[i - 1]
     UI.FiltersChanged()
   end, "Creature type of the mobs to farm.\nType comes from what you have targeted or moused over, otherwise it is guessed from the mob's name.")
-  f.typeButton = f.typeDropdown.button
 
   local styleKeys = { [1] = false, [2] = "NOCASTER", [3] = "MELEE" }
-  f.styleDropdown = W.Dropdown(f, first + DD_W + DD_GAP, y, DD_W,
+  f.styleDropdown = W.Dropdown(pop, 10 + DD_W + 4, -70, DD_W, 
     { { text = "Any style" }, { text = "No casters" }, { text = "Melee only" } }, function(i)
       state.filter.style = styleKeys[i] or nil
       UI.FiltersChanged()
     end, "Any: all mobs.\nNo casters: skip spellcasters.\nMelee only: skip casters and ranged attackers.\nBased on mana seen on your target and on name keywords.")
-  f.styleButton = f.styleDropdown.button
-  f.typeDropdown.onOpen = function() f.styleDropdown:Close() end
-  f.styleDropdown.onOpen = function() f.typeDropdown:Close() end
 
-  local lvlLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  lvlLabel:SetPoint("TOPLEFT", x, y - 32)
+  local lvlLabel = pop:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  lvlLabel:SetPoint("TOPLEFT", 10, -16)
   lvlLabel:SetText("Mob level:")
 
   local function levelBox(bx, key)
-    local box = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+    local box = CreateFrame("EditBox", nil, pop, "InputBoxTemplate")
     box:SetSize(34, 20)
-    box:SetPoint("TOPLEFT", bx, y - 28)
+    box:SetPoint("TOPLEFT", bx, -12)
     box:SetAutoFocus(false)
     box:SetNumeric(true)
     box:SetMaxLetters(3)
@@ -86,53 +105,39 @@ function UI.BuildFilters(f)
     box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     return box
   end
-  f.minBox = levelBox(x + 68, "minLevel")
-  local dash = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  dash:SetPoint("TOPLEFT", x + 108, y - 32)
+  f.minBox = levelBox(80, "minLevel")
+  local dash = pop:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  dash:SetPoint("TOPLEFT", 120, -16)
   dash:SetText("-")
-  f.maxBox = levelBox(x + 120, "maxLevel")
+  f.maxBox = levelBox(132, "maxLevel")
 
   local bandOptions = { { text = "Custom" } }
   for _, b in ipairs(BANDS) do bandOptions[#bandOptions + 1] = { text = b.text } end
-  f.bandDropdown = W.Dropdown(f, x + 170, y - 27, 130, bandOptions, function(i)
+  f.bandDropdown = W.Dropdown(pop, 10, -42, 2 * DD_W + 4, bandOptions, function(i)
     if i == 1 then return end
     local lo, hi = Planner.BandRange(BANDS[i - 1].key, FP.Compat.PlayerLevel() or 1)
     state.filter.minLevel, state.filter.maxLevel = lo, hi
     UI.FiltersChanged()
   end, "Pick the mob level range by difficulty for your level:\nGreen is easy, yellow even, orange hard, red very hard.\nShows Custom when you type your own levels.")
-  f.myLevel = f.bandDropdown.button
-  f.bandDropdown.onOpen = function()
-    f.typeDropdown:Close()
-    f.styleDropdown:Close()
+  -- one list open at a time
+  local dropdowns = { f.typeDropdown, f.styleDropdown, f.bandDropdown }
+  for _, d in ipairs(dropdowns) do
+    d.onOpen = function()
+      for _, other in ipairs(dropdowns) do if other ~= d then other:Close() end end
+    end
   end
-  f.typeDropdown.onOpen = function() f.styleDropdown:Close(); f.bandDropdown:Close() end
-  f.styleDropdown.onOpen = function() f.typeDropdown:Close(); f.bandDropdown:Close() end
 
-  local function check(cx, text, key, tooltip)
-    return W.Check(f, cx, y - 52, text, tooltip, function(checked)
-      state.filter[key] = checked or nil
-      UI.FiltersChanged()
-    end)
-  end
-  f.eliteCheck = check(x - 4, "Hide elites", "noElite", "Skip elite mobs.")
-  f.unknownCheck = check(x + 110, "Hide unknown level", "skipUnknown",
-    "The level of some mobs is unknown. Tick this to skip them.")
-  f.filterWidgets = { f.typeDropdown.button, f.styleDropdown.button, lvlLabel, f.minBox, dash, f.maxBox, f.myLevel,
-    f.eliteCheck, f.unknownCheck }
+  f.eliteCheck = W.Pill(f, "Hide Elites", L.ELITE_X, L.PILL_Y, L.ELITE_W, L.PILL_H, true, function(checked)
+    state.filter.noElite = checked or nil
+    UI.FiltersChanged()
+  end, "Skip elite mobs.")
+  f.filterWidgets = { f.levelPill, f.eliteCheck }
 end
 
--- Shows or hides the mob filters (they do not apply to farm lists), and the divider under them.
+-- Shows or hides the mob filters (they do not apply to farm lists or NPCs).
 function UI.ShowFilters(on)
   local f = UI.frame
   if not f.filterWidgets then return end
-  for _, w in ipairs(f.filterWidgets) do
-    w:SetShown(on)
-    if w.label then w.label:SetShown(on) end
-  end
-  if not on then
-    f.typeDropdown:Close()
-    f.styleDropdown:Close()
-    f.bandDropdown:Close()
-  end
-  if f.divider then f.divider:SetShown(on) end
+  for _, w in ipairs(f.filterWidgets) do w:SetShown(on) end
+  if not on then f.filterPop:Hide() end
 end

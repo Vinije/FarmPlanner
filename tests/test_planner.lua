@@ -129,6 +129,8 @@ test("standalone static spawns work when LootInsight is not installed", function
   FP.SpawnData = { [888001] = "Static Test Wolf|" .. ZONE["Westfall"] .. ":H0H0HAH0HKH0H0HAHAHAHKHA" }
   FP.DropData = { items = { [999888] = "888001~2500" }, world = {} }
   FP.ItemNames = { [999888] = "1Static Test Pelt" }
+  local savedLevels = FP.MobLevels
+  FP.MobLevels = { [888001] = "10|0" }
   Data.ResetCache()
 
   ok(Data.IsAvailable(), "Data is available without LootInsight")
@@ -144,6 +146,7 @@ test("standalone static spawns work when LootInsight is not installed", function
 
   _G.LootTooltipRetailUI, _G.LootTooltipRetailSpawns, FP.SpawnData, FP.DropData, FP.ItemNames =
     savedUI, savedSpawns, savedSpawnData, savedDropData, savedNames
+  FP.MobLevels = savedLevels
   Data.ResetCache()
 end)
 

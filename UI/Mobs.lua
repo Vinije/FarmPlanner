@@ -2,15 +2,19 @@ local ADDON, FP = ...
 
 -- The mob cards at the top of the details of a drop area: a 3D preview of each mob, a bar under it in the colour
 -- of how dangerous it is for you, and the searched item with its drop rate below.
-local L, Planner, F = FP.Layout, FP.Planner, FP.UIFormat
+local L, Planner, F, T = FP.Layout, FP.Planner, FP.UIFormat, FP.Theme
 local M = {}
 FP.Mobs = M
 
-local SHOWN, COLS, CARD_W, GAP, MODEL_H, BAR_H = 6, 3, 96, 6, 105, 4
-local NAME_Y = MODEL_H + BAR_H + 2
+local SHOWN, COLS, CARD_W, GAP, MODEL_H = 6, 3, 94, 7, 105
+local NAME_Y = MODEL_H + 4
 local CARD_H = NAME_Y + 54
-local HEAD_H = 20
+local STATS_H = 68
+local HEAD_H = STATS_H + 28          -- the stats box and the "Target Mobs" line above the cards
+local NPC_HEAD_H = 20
 local BIG_W, BIG_H = 260, 190
+local DANGER_W = { green = 0.25, yellow = 0.5, orange = 0.75, red = 1 }
+local EDGE_DIM = FP.Theme.GOLD_DIM
 
 M.COLORS = {
   green = { 0.25, 1, 0.25 }, yellow = { 1, 0.82, 0 }, orange = { 1, 0.5, 0 }, red = { 1, 0.15, 0.15 },
@@ -36,7 +40,7 @@ end
 local function showTooltip(card)
   local n = card.npc
   if not n then return end
-  card.bg:SetColorTexture(1, 1, 1, 0.12)
+  card.bg:SetColorTexture(unpack(FP.Theme.MOB_HOVER))
   GameTooltip:SetOwner(card, "ANCHOR_RIGHT")
   GameTooltip:AddDoubleLine(n.name or "?", (n.level or n.lmin) and F.Level(n) or "", 1, 0.82, 0, 1, 1, 1)
   if n.count then
@@ -118,49 +122,86 @@ local function frameModel(model)
   -- C_Timer.After(0.05, tick)
 end
 
--- Sizes a card: width w and a model of height mh (the bar, name and rate follow it).
+-- Sizes a card: width w and a model of height mh (the name, rate and danger follow it).
 local function sizeCard(c, w, mh)
-  local nameY = mh + BAR_H + 2
+  local nameY = mh + 4
   c:SetSize(w, nameY + 54)
-  c.model:SetSize(w, mh)
+  c.model:ClearAllPoints()
+  c.model:SetPoint("TOPLEFT", 4, -4)
+  c.model:SetSize(w - 8, mh - 4)
   c.fallback:ClearAllPoints()
   c.fallback:SetPoint("TOP", c.model, "TOP", 0, -math.floor(mh * 0.3))
-  c.bar:ClearAllPoints()
-  c.bar:SetPoint("TOPLEFT", 0, -mh)
-  c.bar:SetSize(w, BAR_H)
   c.name:ClearAllPoints()
   c.name:SetPoint("TOPLEFT", 2, -nameY)
   c.name:SetSize(w - 4, 24)
   c.rate:ClearAllPoints()
-  c.rate:SetPoint("TOPLEFT", 2, -(nameY + 26))
-  c.rate:SetSize(w - 4, 28)
+  c.rate:SetPoint("TOPLEFT", 2, -(nameY + 25))
+  c.rate:SetSize(w - 4, 14)
+  c.dangerLabel:ClearAllPoints()
+  c.dangerLabel:SetPoint("TOPLEFT", 6, -(nameY + 40))
+  c.track:ClearAllPoints()
+  c.track:SetPoint("TOPLEFT", 46, -(nameY + 41))
+  c.track:SetSize(w - 52, 10)
+  c.bar:ClearAllPoints()
+  c.bar:SetPoint("TOPLEFT", c.track, "TOPLEFT", 3, -3)
+  c.barW = w - 52 - 6
   c.cardH = nameY + 54
+  c.grad:ClearAllPoints()
+  c.grad:SetPoint("TOPLEFT", 3, -3)
+  c.grad:SetPoint("BOTTOMRIGHT", c, "TOPRIGHT", -3, -(nameY - 2))
+  c.footer:ClearAllPoints()
+  c.footer:SetPoint("TOPLEFT", 3, -(nameY - 2))
+  c.footer:SetPoint("BOTTOMRIGHT", -3, 3)
+  c.footerLine:ClearAllPoints()
+  c.footerLine:SetPoint("TOPLEFT", 3, -(nameY - 2))
+  c.footerLine:SetPoint("TOPRIGHT", -3, -(nameY - 2))
+end
+
+-- Shows how dangerous the mob is for the player: a short bar in the colour of the level band, longer when harder.
+local function showDanger(c, band, shown)
+  c.dangerLabel:SetShown(shown)
+  c.track:SetShown(shown)
+  if not shown then return end
+  local col = M.COLORS[band] or UNKNOWN
+  c.bar:SetColorTexture(col[1], col[2], col[3], 1)
+  c.bar:SetSize(math.max(4, c.barW * (DANGER_W[band] or 0.1)), 4)
 end
 
 -- A card in the grid (index i) or, with i nil, the big card of an NPC (placed by M.Update); w and mh are its size.
 local function newCard(parent, i, w, mh)
-  local c = CreateFrame("Frame", nil, parent)
+  local c = CreateFrame("Frame", nil, parent, "BackdropTemplate")
   c:SetSize(w or CARD_W, CARD_H)
   if i then
     local col, row = (i - 1) % COLS, math.floor((i - 1) / COLS)
     c:SetPoint("TOPLEFT", col * (CARD_W + GAP), -(HEAD_H + row * (CARD_H + GAP)))
   end
-  c.bg = c:CreateTexture(nil, "BACKGROUND")
-  c.bg:SetAllPoints()
-  c.bg:SetColorTexture(0, 0, 0, 0.35)
+  c:SetBackdrop({
+    bgFile = T.TEX.FLAT, edgeFile = T.TEX.ROUND_EDGE,
+    edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  })
+  c:SetBackdropBorderColor(unpack(T.MOB_BORDER))
+  c.bg = { SetColorTexture = function(_, r, g, b, a) c:SetBackdropColor(r, g, b, a or 1) end }
+  c.bg:SetColorTexture(unpack(T.MOB_CARD))
+  -- a soft gradient behind the model, and a darker footer under a thin line for the name, rate and danger
+  c.grad = c:CreateTexture(nil, "BACKGROUND", nil, 1)
+  c.grad:SetColorTexture(unpack(T.MOB_GRAD_TOP))
+  if c.grad.SetGradient and CreateColor then
+    c.grad:SetGradient("VERTICAL", CreateColor(unpack(T.MOB_GRAD_BOTTOM)), CreateColor(unpack(T.MOB_GRAD_TOP)))
+  end
+  c.footer = c:CreateTexture(nil, "BACKGROUND", nil, 1)
+  c.footer:SetColorTexture(unpack(T.MOB_FOOTER))
+  c.footerLine = c:CreateTexture(nil, "BORDER")
+  c.footerLine:SetHeight(1)
+  c.footerLine:SetColorTexture(unpack(T.MOB_LINE))
   c.model = CreateFrame("PlayerModel", nil, c)
-  c.model:SetPoint("TOPLEFT", 0, 0)
-  c.model:SetSize(CARD_W, MODEL_H)
   c:SetClipsChildren(true)
   -- shown instead of the model when the client has none for this NPC (creatures it has not seen are not available)
   c.fallback = c:CreateTexture(nil, "ARTWORK")
   c.fallback:SetSize(48, 48)
-  c.fallback:SetPoint("TOP", c.model, "TOP", 0, -24)
   c.model:SetScript("OnModelLoaded", function()
     c.fallback:Hide()
     M.RememberDisplay(c)
-    -- frameModel(c.model)
-       c.model:SetPosition(0, 0, -0.15)
+    c.model:SetPosition(0, 0, -0.15)
   end)
   c.fx = CreateFrame("Model", nil, c)
   c.fx:SetAllPoints(c.model)
@@ -170,22 +211,35 @@ local function newCard(parent, i, w, mh)
   c.flash = c.flashFrame:CreateTexture(nil, "OVERLAY")
   c.flash:SetAllPoints()
   c.flashFrame:Hide()
-  c.bar = c:CreateTexture(nil, "OVERLAY")
-  c.bar:SetPoint("TOPLEFT", 0, -MODEL_H)
-  c.bar:SetSize(CARD_W, BAR_H)
+  -- the level tag in the corner of the model, in the colour of the level band
+  c.tag = CreateFrame("Frame", nil, c)
+  c.tag:SetPoint("TOPRIGHT", -6, -6)
+  c.tag:SetSize(44, 16)
+  c.tag:SetFrameLevel(c.model:GetFrameLevel() + 3)
+  c.tagBg = c.tag:CreateTexture(nil, "BACKGROUND")
+  c.tagBg:SetAllPoints()
+  c.tagBg:SetColorTexture(unpack(T.MOB_TAG))
+  c.tagText = c.tag:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  c.tagText:SetPoint("CENTER", 0, 0)
   c.name = c:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  c.name:SetPoint("TOPLEFT", 2, -NAME_Y)
-  c.name:SetSize(CARD_W - 4, 24)
   c.name:SetJustifyH("CENTER")
   c.name:SetJustifyV("TOP")
   c.rate = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  c.rate:SetPoint("TOPLEFT", 2, -(NAME_Y + 26))
-  c.rate:SetSize(CARD_W - 4, 28)
   c.rate:SetJustifyH("CENTER")
   c.rate:SetJustifyV("TOP")
+  c.dangerLabel = c:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  c.dangerLabel:SetText("Danger:")
+  c.track = CreateFrame("Frame", nil, c, "BackdropTemplate")
+  c.track:SetBackdrop({
+    bgFile = T.TEX.FLAT, edgeFile = T.TEX.ROUND_EDGE,
+    edgeSize = 8, insets = { left = 2, right = 2, top = 2, bottom = 2 },
+  })
+  c.track:SetBackdropColor(unpack(T.TRACK))
+  c.track:SetBackdropBorderColor(unpack(T.TRACK_BORDER))
+  c.bar = c.track:CreateTexture(nil, "ARTWORK")
   c:EnableMouse(true)
   c:SetScript("OnEnter", showTooltip)
-  c:SetScript("OnLeave", function() c.bg:SetColorTexture(0, 0, 0, 0.35) GameTooltip:Hide() end)
+  c:SetScript("OnLeave", function() c.bg:SetColorTexture(unpack(T.MOB_CARD)) GameTooltip:Hide() end)
   c:SetScript("OnMouseUp", attack)
   sizeCard(c, w or CARD_W, mh or MODEL_H)
   return c
@@ -196,29 +250,53 @@ function M.Build(f)
   p:SetSize(L.DETAILS_W, HEAD_H + CARD_H)
   p:SetPoint("TOPLEFT", L.RIGHT, L.DETAILS_Y)
   p.cards = {}
-  p.head = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  p.head:SetPoint("TOPLEFT", 0, -2)
-  p.head:SetWidth(L.DETAILS_W)
+
+  -- the box with the estimated yield, the drop rate and the place of the selected area
+  local box = CreateFrame("Frame", nil, p)
+  box:SetPoint("TOPLEFT", 0, 0)
+  box:SetSize(L.DETAILS_W, STATS_H)
+  box.bg = box:CreateTexture(nil, "BACKGROUND")
+  box.bg:SetAllPoints()
+  box.bg:SetColorTexture(unpack(T.STATS_BOX))
+  FP.Widgets.AddBorder(box, EDGE_DIM)
+  p.statsBox, p.stats = box, {}
+  for r, key in ipairs({ "yield", "second", "place" }) do
+    local label = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("TOPLEFT", 10, -(8 + (r - 1) * 18))
+    label:SetTextColor(unpack(T.TEXT_MUTED))
+    local value = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    value:SetPoint("TOPLEFT", 104, -(8 + (r - 1) * 18))
+    value:SetPoint("RIGHT", -8, 0)
+    value:SetJustifyH("LEFT")
+    value:SetWordWrap(false)
+    p.stats[key], p.stats[key .. "Label"] = value, label
+  end
+
+  p.head = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  p.head:SetPoint("TOPLEFT", 0, -(STATS_H + 8))
+  p.head:SetWidth(L.DETAILS_W - 60)
   p.head:SetJustifyH("LEFT")
   for i = 1, SHOWN do p.cards[i] = newCard(p, i) end
   p.npcCard = newCard(p, nil, BIG_W, BIG_H)
   p.npcCard:SetPoint("TOP", p, "TOP", 0, 0)
   p.npcCard:Hide()
   p.more = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  p.more:SetPoint("TOPRIGHT", 0, -4)
+  p.more:SetPoint("TOPRIGHT", 0, -(STATS_H + 10))
   p:Hide()
   f.mobPanel = p
 end
 
--- The estimate in the header of the area: yield per hour and the approximate drop rate per kill.
-local function headText(a)
+-- What the box above the mobs says about the area: the yield per hour, the drop rate (or the spawns in the rankings)
+-- and the place.
+local function stats(a)
+  local place = a.label or a.zoneName or F.ZoneName(a)
   if a.discoverMode == "gold" then
-    return string.format("|cffffd700~%s per hour|r  |cff9d9d9d%d spawns|r", FP.Session.FormatMoney(a.goldPerHour or 0), a.spawns or 0)
+    return "|cffffd700~" .. FP.Session.FormatMoney(a.goldPerHour or 0) .. " / hour|r", "Spawns:", tostring(a.spawns or 0), place
   elseif a.discoverMode == "xp" then
-    return string.format("|cff40c0ff~%.0f XP per hour|r  |cff9d9d9d%d spawns|r", a.xpPerHour or 0, a.spawns or 0)
+    return string.format("|cff40c0ff~%.0f XP / hour|r", a.xpPerHour or 0), "Spawns:", tostring(a.spawns or 0), place
   end
-  return string.format("|cff40ff40~%.0f per hour|r  |cff9d9d9d~%s per %s|r", a.perHour or 0, F.Chance(a.chance or 0),
-    a.kind == "gather" and "skin" or "kill")
+  return string.format("|cff40ff40~%.0f / hour|r", a.perHour or 0), "Drop Rate:",
+    string.format("%s per %s", F.Chance(a.chance or 0), a.kind == "gather" and "skin" or "kill"), place
 end
 
 -- Whether the area shows mob cards: a drop area or a skinning area (not a vendor, node, session or farm list stop).
@@ -278,7 +356,7 @@ local function checkModel(c, n, attempt)
     c.fallback:Hide()
     return
   end
-  c.fallback:SetTexture("Interface\\Icons\\" .. (ICONS[n.ctype] or "INV_Misc_QuestionMark"))
+  c.fallback:SetTexture(T.TEX.ICONS .. (ICONS[n.ctype] or "INV_Misc_QuestionMark"))
   c.fallback:Show()
   if attempt >= RETRIES then return end
   C_Timer.After(RETRY_EVERY, function()
@@ -298,12 +376,15 @@ function M.Update(f, state, a)
     end
     local c, n = p.npcCard, a.npc
     c.npc = n
-    c.bar:SetColorTexture(0, 0, 0, 0)
+    showDanger(c, nil, false)
+    c.tag:Hide()
     loadModel(c, n)
     checkModel(c, n)
     c.rate:SetText("")
+    c.name:SetText("")
     c:Show()
-    p.height = HEAD_H + c.cardH
+    p.statsBox:Hide()
+    p.height = NPC_HEAD_H + c.cardH
     p:SetHeight(p.height)
     p.head:SetText("")
     p.more:SetText("")
@@ -327,22 +408,33 @@ function M.Update(f, state, a)
     c:SetPoint("TOPLEFT", col * (CARD_W + GAP), -(HEAD_H + row * (CARD_H + GAP)))
     if n then
       c.band = Planner.NpcBand(n, playerLevel)
-      local col = M.COLORS[c.band] or UNKNOWN
-      c.bar:SetColorTexture(col[1], col[2], col[3], 1)
+      local color = M.COLORS[c.band] or UNKNOWN
+      showDanger(c, c.band, true)
+      c.tagText:SetText(F.Level(n))
+      c.tagText:SetTextColor(color[1], color[2], color[3])
+      c.tag:Show()
       loadModel(c, n)
       checkModel(c, n)
-      c.name:SetText(string.format("%s\n|cff9d9d9d%s|r", n.name or "?", F.Level(n)))
+      c.name:SetText(n.name or "?")
       c.rate:SetText(rateText(a, n))
       c:Show()
     else
       c:Hide()
     end
   end
+  local yield, secondLabel, second, place = stats(a)
+  p.stats.yieldLabel:SetText("Est. Yield:")
+  p.stats.yield:SetText(yield)
+  p.stats.secondLabel:SetText(secondLabel)
+  p.stats.second:SetText(second)
+  p.stats.placeLabel:SetText("Location:")
+  p.stats.place:SetText(place)
+  p.statsBox:Show()
   local shown = math.min(#a.npcs, #p.cards)
   local rows = math.ceil(shown / COLS)
   p.height = HEAD_H + rows * CARD_H + (rows - 1) * GAP
   p:SetHeight(p.height)
-  p.head:SetText(headText(a))
+  p.head:SetText("Target Mobs (3D Preview)")
   p.more:SetText(#a.npcs > #p.cards and string.format("+%d more", #a.npcs - #p.cards) or "")
   p:Show()
   return true

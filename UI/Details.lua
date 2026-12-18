@@ -55,10 +55,6 @@ local function efficiencyLines(state, a)
       a.perHour or 0, a.killsPerHour or 0, a.spawns or 0)
   end
   local lines = { yieldText }
-  local measured, n = Planner.Measured(state.item and state.item.id, a.mapId)
-  if measured then
-    lines[#lines + 1] = string.format("|cff40c0ffYou measured ~%.0f/h here|r (%d session%s)", measured, n, n == 1 and "" or "s")
-  end
   if a.route and #a.route > 1 then
     lines[#lines + 1] = string.format("Route: loop of %d stops through the spawns (shown on the world map).", #a.route)
   end
@@ -69,13 +65,9 @@ local function efficiencyLines(state, a)
   return lines
 end
 
--- A drop area is mostly shown by the mob cards (their header has the yield and the drop rate); this is the rest.
+-- A drop area is mostly shown by the mob cards (their stats box has the yield and the drop rate); this is the rest.
 local function dropLines(state, a)
   local lines = {}
-  local measured, n = Planner.Measured(state.item and state.item.id, a.mapId)
-  if measured then
-    lines[#lines + 1] = string.format("|cff40c0ffYou measured ~%.0f/h here|r (%d session%s)", measured, n, n == 1 and "" or "s")
-  end
   for _, w in ipairs(Planner.Danger(a, FP.Compat.PlayerLevel())) do
     lines[#lines + 1] = "|cffff6040Warning:|r " .. w
   end

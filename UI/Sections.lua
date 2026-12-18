@@ -5,9 +5,8 @@ local ADDON, FP = ...
 -- tab (which has that colour) blends into it. A new section is one more rectangle in UI\Layout.lua.
 local UI, L = FP.UI, FP.Layout
 
-local LOGO = "Interface\\AddOns\\FarmPlanner\\Media\\Logo.tga"
-local BORDER = { 0.32, 0.27, 0.14, 0.95 }    -- dull gold
-local ACCENT = { 0.78, 0.62, 0.2, 0.8 }      -- brighter gold for the line under the header
+local LOGO = FP.Theme.TEX.LOGO
+local ACCENT = FP.Theme.ACCENT      -- the line under the header
 UI.ACCENT = ACCENT
 
 local function section(f, r)
@@ -24,7 +23,7 @@ function UI.BuildHeader(f)
   strip:SetPoint("TOPLEFT", 4, -4)
   strip:SetPoint("TOPRIGHT", -4, -4)
   strip:SetHeight(L.HEADER_H - 4)
-  strip:SetColorTexture(0.02, 0.02, 0.03, 1)
+  strip:SetColorTexture(unpack(FP.Theme.HEADER_STRIP))
 
   local line = f:CreateTexture(nil, "BORDER")
   line:SetPoint("TOPLEFT", 4, -L.HEADER_H)
@@ -38,22 +37,36 @@ function UI.BuildHeader(f)
   f.logo:SetPoint("TOPLEFT", L.LOGO_X, -(L.HEADER_H - L.LOGO_SIZE) / 2)
 
   -- a big title where the client has the large font, the normal large one otherwise
-  local ok, title = pcall(f.CreateFontString, f, nil, "OVERLAY", "GameFontNormalHuge")
-  if not ok or not title then title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge") end
+  -- local ok, title = pcall(f.CreateFontString, f, nil, "OVERLAY", "GameFontNormalHuge")
+  -- if not ok or not title then title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge") end
+  -- f.title = title
+  -- f.title:SetPoint("TOPLEFT", L.TITLE_X, -(L.HEADER_H / 2) + 11)
+  -- f.title:SetText(FP.NAME)
+
+  local HEADER_FONT = FP.Theme.TEX.TITLE_FONT
+
+  -- Main title: FARM & TRAVEL ADVISOR
+  local title = f:CreateFontString(nil, "OVERLAY")
+  title:SetFont(HEADER_FONT, 17, "") -- or "OUTLINE" for a crisp edge
+  title:SetText("FARM & TRAVEL ADVISOR")
   f.title = title
   f.title:SetPoint("TOPLEFT", L.TITLE_X, -(L.HEADER_H / 2) + 11)
-  f.title:SetText(FP.NAME)
+  title:SetTextColor(unpack(FP.Theme.TITLE))
+  title:SetShadowColor(0, 0, 0, 0.9)
+  title:SetShadowOffset(1, -1)
+
+  -- Subtitle: v3.0.0 • Stand-alone Advisor
+  local subtitle = f:CreateFontString(nil, "OVERLAY")
+  subtitle:SetFont(FP.Theme.TEX.SUBTITLE_FONT, 11, "")
+  subtitle:SetText("v" .. FP.VERSION .. " • Stand-alone Advisor")
+  subtitle:SetTextColor(unpack(FP.Theme.SUBTITLE))
+  subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
+  
 end
 
--- Boxes around the three sections of the farm tab and a divider between the filters and the details.
+-- Boxes around the three sections of the farm tab.
 function UI.BuildSections(f)
   section(f, L.SECTION_FIND)
   section(f, L.SECTION_RESULTS)
   section(f, L.SECTION_SIDE)
-
-  local divider = f:CreateTexture(nil, "BORDER")
-  divider:SetPoint("TOPLEFT", L.SECTION_SIDE.x + 8, L.DIVIDER_Y)
-  divider:SetSize(L.SECTION_SIDE.w - 16, 1)
-  divider:SetColorTexture(unpack(BORDER))
-  f.divider = divider
 end

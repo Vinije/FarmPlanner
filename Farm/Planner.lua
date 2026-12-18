@@ -305,7 +305,7 @@ function Planner.FindGather(mapId, itemId, radius, filter)
   for _, src in ipairs(FP.Gather.Sources(mapId, itemId)) do
     if src.kind == "skin" then
       local mob = Data.GetMobInfo(src.npc)
-      if Data.PassesFilter(src.npc, filter and { minLevel = filter.minLevel, maxLevel = filter.maxLevel, noElite = filter.noElite, skipUnknown = filter.skipUnknown }) then
+      if Data.PassesFilter(src.npc, filter and { minLevel = filter.minLevel, maxLevel = filter.maxLevel, noElite = filter.noElite }) then
         info[src.key] = { name = src.name, p = src.w, hits = 0, kills = 0, level = mob.level, lmin = mob.lmin, lmax = mob.lmax,
           elite = mob.elite, label = "skin", id = src.npc, ctype = mob.ctype, caster = mob.caster, ranged = mob.ranged }
       end

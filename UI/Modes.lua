@@ -3,6 +3,7 @@ local ADDON, FP = ...
 -- The mode drop-down next to the item search: Items, Farm lists, Best gold / hour and Best XP / hour. The mode decides
 -- what the search box searches (items, farm lists, nothing), whether the zone box is used, and what the results show.
 local UI = FP.UI
+local L, W = FP.Layout, FP.Widgets
 local Planner, Jobs, Plan = FP.Planner, FP.Jobs, FP.Plan
 local state, S, ANYWHERE = UI.state, UI.search, UI.ANYWHERE
 
@@ -12,20 +13,35 @@ end
 
 -- The ranking modes ("gold" and "xp") still work in code but are not offered until their numbers can be trusted.
 UI.MODES = {
-  { key = "items", text = icon("INV_Misc_Bag_08") .. "Items", header = "Item or reagent: search, then see where to go" },
-  { key = "lists", text = icon("INV_Scroll_03") .. "Farm lists", header = "Farm lists: search by name or by an item in the list" },
-  { key = "npcs", text = icon("INV_Misc_Note_02") .. "NPCs", header = "NPC: search a vendor, trainer, quest giver or creature by name" },
+  { key = "items", text = "Items", header = "Item or reagent:", tip = "Find where to get an item." },
+  { key = "lists", text = "Farm Lists", header = "Farm list:", tip = "Plan and edit your lists of items to farm." },
+  { key = "npcs", text = "NPCs", header = "NPC:", tip = "Find a vendor, trainer, quest giver or creature by name and go to it." },
 }
 local HIDDEN_MODES = {
-  gold = { header = "Best gold per hour (search off): pick a zone or all zones" },
-  xp = { header = "Best XP per hour (search off): pick a zone or all zones" },
+  gold = { header = "Best gold per hour:" },
+  xp = { header = "Best XP per hour:" },
 }
 
 local function modeIndex(key)
   for i, m in ipairs(UI.MODES) do
     if m.key == key then return i end
   end
-  return 1
+  return nil
+end
+
+-- The tabs in the middle of the header; the hidden ranking modes light none of them.
+function UI.BuildModeTabs(f)
+  local gap = 6
+  local x = (L.WIDTH - (#UI.MODES * L.TAB_W + (#UI.MODES - 1) * gap)) / 2
+  f.modeTabs = {}
+  for i, m in ipairs(UI.MODES) do
+    f.modeTabs[i] = W.Tab(f, m.text, x + (i - 1) * (L.TAB_W + gap), -(L.HEADER_H - L.TAB_H) / 2, L.TAB_W, L.TAB_H, function()
+      if f.selectTab then f.selectTab("farm") end
+      UI.SetMode(m.key)
+    end, m.tip)
+    f.modeTabs[i]:SetFrameLevel(f:GetFrameLevel() + 90)
+  end
+  f.modeTabs[1]:SetChecked(true)
 end
 
 local function enable(box, on)
@@ -64,8 +80,8 @@ function UI.SetMode(key)
   Jobs.Cancel(state.suggestJob)
   state.searchJob, state.result, state.areaIdx = nil, nil, 1
   S.itemFilter = ""
-  f.modeDropdown:SetSelected(modeIndex(key))
-  f.itemHeader:SetText((UI.MODES[modeIndex(key)].key == key and UI.MODES[modeIndex(key)] or HIDDEN_MODES[key]).header)
+  for i, tab in ipairs(f.modeTabs or {}) do tab:SetChecked(i == modeIndex(key)) end
+  f.itemHeader:SetText((UI.MODES[modeIndex(key) or 0] or HIDDEN_MODES[key]).header)
   enable(f.itemSearch, key == "items" or key == "lists" or key == "npcs")
   enable(f.zoneSearch, key ~= "lists" and key ~= "npcs")
   f.catDropdown.button:SetEnabled(key == "items")
@@ -172,13 +188,13 @@ end
 
 function UI.RenderListRow(row, d)
   if d.newList then
-    row.icon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
+    row.icon:SetTexture(FP.Theme.TEX.NOTE_ICON)
     local typed = UI.frame.itemSearch:GetText() or ""
     row.text:SetText("|cff40ff40+ New list|r" .. (typed ~= "" and (" \"" .. typed .. "\"") or ""))
     return
   end
   local l = d.list
-  row.icon:SetTexture("Interface\\Icons\\INV_Scroll_03")
+  row.icon:SetTexture(FP.Theme.TEX.LIST_ICON)
   row.text:SetText(string.format("%s%s |cff9d9d9d(%d)|r", l.fav and "|cffffd100*|r " or "", l.name, Plan.ListSize(l)))
 end
 

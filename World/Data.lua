@@ -256,15 +256,15 @@ function Data.GetMobInfo(npc)
   return info
 end
 
--- filter = { minLevel, maxLevel, noElite, skipUnknown, type, style = "NOCASTER" | "MELEE" }
+-- filter = { minLevel, maxLevel, noElite, type, style = "NOCASTER" | "MELEE" }; mobs of unknown level never pass
 function Data.PassesFilter(npc, f)
-  if not f then return true end
+  f = f or {}
   local i = Data.GetMobInfo(npc)
   if i.lmin then
     -- a mob whose level is a range passes when any part of it fits
     if f.minLevel and i.lmax < f.minLevel then return false end
     if f.maxLevel and i.lmin > f.maxLevel then return false end
-  elseif f.skipUnknown then
+  else
     return false
   end
   if f.noElite and i.elite then return false end
@@ -276,8 +276,8 @@ end
 
 function Data.FilterKey(f)
   if not f then return "" end
-  if not (f.minLevel or f.maxLevel or f.noElite or f.skipUnknown or f.type or f.style) then return "" end
-  return table.concat({ f.minLevel or "", f.maxLevel or "", f.noElite and 1 or 0, f.skipUnknown and 1 or 0, f.type or "", f.style or "" }, "|")
+  if not (f.minLevel or f.maxLevel or f.noElite or f.type or f.style) then return "" end
+  return table.concat({ f.minLevel or "", f.maxLevel or "", f.noElite and 1 or 0, f.type or "", f.style or "" }, "|")
 end
 
 -- Remembers what the game tells us about a mob (type, level, classification) for next time.

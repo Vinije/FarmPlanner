@@ -9,23 +9,23 @@ W.ROW_H = 20
 local ROW_H = W.ROW_H
 
 local BACKDROP = {
-  bgFile = "Interface/Tooltips/UI-Tooltip-Background",
+  bgFile = FP.Theme.TEX.PANEL_BG,
   tile = true, tileSize = 16,
 }
 
 -- The frame style of the icons: a dark outline, a gold bevel and a light inner edge, with gold studs in the corners of
 -- big windows. W.GoldFrame(frame) draws 4 px inside the frame's edge (3 px for W.GoldFrame(frame, true), thin and
 -- without studs, for small panels and sections). The backdrop of the frame must have no edge of its own.
+local T = FP.Theme
+
 local RINGS_BIG = {
-  { 1, { 0.04, 0.03, 0.01, 1 } },
-  { 1, { 0.78, 0.6, 0.2, 1 } },
-  { 1, { 0.58, 0.43, 0.14, 1 } },
-  { 1, { 0.96, 0.82, 0.42, 0.9 } },
+  { 1, T.BEZEL_OUTER },
+  { 1, T.BEZEL },
+  { 1, T.BEZEL_INNER },
 }
 local RINGS_THIN = {
-  { 1, { 0.04, 0.03, 0.01, 1 } },
-  { 1, { 0.7, 0.54, 0.19, 1 } },
-  { 1, { 0.2, 0.15, 0.06, 1 } },
+  { 1, T.DIVIDER },
+  { 1, T.DIVIDER_OUTER },
 }
 
 function W.GoldFrame(frame, thin)
@@ -46,18 +46,6 @@ function W.GoldFrame(frame, thin)
     line("TOPLEFT", "BOTTOMLEFT", 1, nil, i, -i, i, i)
     line("TOPRIGHT", "BOTTOMRIGHT", 1, nil, -i, -i, -i, i)
     inset = inset + ring[1]
-  end
-  if not thin then
-    for _, corner in ipairs({ { "TOPLEFT", 1, -1 }, { "TOPRIGHT", -1, -1 }, { "BOTTOMLEFT", 1, 1 }, { "BOTTOMRIGHT", -1, 1 } }) do
-      local stud = frame:CreateTexture(nil, "ARTWORK")
-      stud:SetSize(7, 7)
-      stud:SetPoint(corner[1], corner[2], corner[3])
-      stud:SetColorTexture(0.96, 0.8, 0.36, 1)
-      local pit = frame:CreateTexture(nil, "OVERLAY")
-      pit:SetSize(3, 3)
-      pit:SetPoint("CENTER", stud, "CENTER")
-      pit:SetColorTexture(0.45, 0.32, 0.08, 1)
-    end
   end
 end
 
@@ -107,7 +95,7 @@ function W.Panel(parent, width, height, alpha, edgeSize, hidden)
   local backdrop = {}
   for k, v in pairs(BACKDROP) do backdrop[k] = v end
   p:SetBackdrop(backdrop)
-  p:SetBackdropColor(0.02, 0.03, 0.05, alpha or 0.7)
+  p:SetBackdropColor(T.PANEL[1], T.PANEL[2], T.PANEL[3], alpha or T.PANEL[4])
   W.GoldFrame(p, true)
   if hidden then p:Hide() end
   return p
@@ -116,15 +104,15 @@ end
 -- A drop-down panel: drawn above everything else, hidden until opened.
 function W.Popup(parent, width, height, x, y)
   local p = W.Panel(parent, width, height, 0.98, 12, true)
-  p:SetBackdropColor(0.03, 0.03, 0.03, 0.98)
+  p:SetBackdropColor(unpack(T.POPUP))
   p:SetPoint("TOPLEFT", x, y)
   p:SetFrameStrata("TOOLTIP")
   p:EnableMouse(true)
   return p
 end
 
-local EDGE, EDGE_DIM = { 0.62, 0.5, 0.22 }, { 0.3, 0.26, 0.15 }
-local PLATE = { 0.12, 0.13, 0.17 }
+local EDGE, EDGE_DIM = T.GOLD, T.GOLD_DIM
+local PLATE = T.PLATE
 
 -- A 1px border drawn with four textures; border:SetColor(r, g, b).
 local function addBorder(frame, color)
@@ -157,7 +145,7 @@ function W.NewButton(parent)
   b.plate:SetAllPoints()
   b.plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 1)
   b.border = addBorder(b, EDGE)
-  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+  b:SetHighlightTexture(FP.Theme.TEX.FLAT, "ADD")
   local hl = b:GetHighlightTexture()
   if hl then hl:SetAlpha(0.14) end
   b.label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -165,6 +153,8 @@ function W.NewButton(parent)
   b.label:SetPoint("LEFT", 4, 0)
   b.label:SetPoint("RIGHT", -4, 0)
   b.text = ""
+  b.plateColor = PLATE
+  function b:SetPlate(r, g, bl) self.plateColor = { r, g, bl } self.plate:SetColorTexture(r, g, bl, 1) end
   function b:SetText(text) self.text = text or "" self.label:SetText(self.text) end
   function b:GetText() return self.text end
   function b:GetTextWidth() return self.label:GetStringWidth() end
@@ -172,15 +162,112 @@ function W.NewButton(parent)
   function b:SetEnabled(enabled)
     setEnabled(self, enabled)
     if enabled then
-      self.label:SetTextColor(1, 1, 1)
+      self.label:SetTextColor(unpack(T.TEXT))
       self.border:SetColor(EDGE[1], EDGE[2], EDGE[3])
     else
-      self.label:SetTextColor(0.5, 0.5, 0.5)
+      self.label:SetTextColor(unpack(T.TEXT_DISABLED))
       self.border:SetColor(EDGE_DIM[1], EDGE_DIM[2], EDGE_DIM[3])
     end
   end
-  b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then self.plate:SetColorTexture(0.07, 0.075, 0.1, 1) end end)
-  b:SetScript("OnMouseUp", function(self) self.plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 1) end)
+  b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then self.plate:SetColorTexture(T.PLATE_DOWN[1], T.PLATE_DOWN[2], T.PLATE_DOWN[3], 1) end end)
+  b:SetScript("OnMouseUp", function(self)
+    local c = self.plateColor
+    self.plate:SetColorTexture(c[1], c[2], c[3], 1)
+  end)
+  return b
+end
+
+local GOLD_EDGE = T.GOLD_BRIGHT
+
+-- A rounded-look filter chip. With toggle, a click flips it and onClick(checked) is called; pill:SetChecked(on) lights
+-- it up in gold without calling onClick.
+function W.Pill(parent, text, x, y, width, height, toggle, onClick, tooltip)
+  local b = W.NewButton(parent)
+  b:SetSize(width, height)
+  b:SetPoint("TOPLEFT", x, y)
+  b:SetText(text)
+  b.checked = false
+  function b:SetChecked(on)
+    self.checked = on and true or false
+    if self.checked then
+      self:SetPlate(unpack(T.PILL_ON))
+      self.border:SetColor(GOLD_EDGE[1], GOLD_EDGE[2], GOLD_EDGE[3])
+      self.label:SetTextColor(unpack(T.TEXT_ON))
+    else
+      self:SetPlate(PLATE[1], PLATE[2], PLATE[3])
+      self.border:SetColor(EDGE[1], EDGE[2], EDGE[3])
+      self.label:SetTextColor(unpack(T.TEXT))
+    end
+  end
+  function b:GetChecked() return self.checked end
+  b:SetScript("OnClick", function(self)
+    if toggle then self:SetChecked(not self.checked) end
+    if onClick then onClick(self.checked) end
+  end)
+  if tooltip then W.Tip(b, tooltip) end
+  return b
+end
+
+-- A tab of the strip in the header: the chosen one is filled in gold. tab:SetChecked(on) changes it.
+function W.Tab(parent, text, x, y, width, height, onClick, tooltip)
+  local b = W.NewButton(parent)
+  b:SetSize(width, height)
+  b:SetPoint("TOPLEFT", x, y)
+  b.label:SetFontObject("GameFontNormal")
+  b:SetText(text)
+  function b:SetChecked(on)
+    self.checked = on and true or false
+    if self.checked then
+      self:SetPlate(unpack(T.TAB_ON))
+      self.border:SetColor(GOLD_EDGE[1], GOLD_EDGE[2], GOLD_EDGE[3])
+      self.label:SetTextColor(unpack(T.TAB_TEXT_ON))
+    else
+      self:SetPlate(unpack(T.TAB_OFF))
+      self.border:SetColor(EDGE_DIM[1], EDGE_DIM[2], EDGE_DIM[3])
+      self.label:SetTextColor(unpack(T.TAB_TEXT_OFF))
+    end
+  end
+  b:SetChecked(false)
+  b:SetScript("OnClick", onClick)
+  if tooltip then W.Tip(b, tooltip) end
+  return b
+end
+
+-- A text button with a gold plate for the actions at the bottom of the details; primary ones are brighter.
+function W.ActionButton(parent, text, x, y, width, height, onClick, tooltip, point, primary)
+  local b = W.NewButton(parent)
+  b:SetSize(width, height)
+  b:SetPoint(point or "TOPLEFT", x, y)
+  b.label:SetFontObject("GameFontNormalSmall")
+  b:SetText(text)
+  if primary then b:SetPlate(unpack(T.ACTION_PRIMARY)) else b:SetPlate(unpack(T.ACTION)) end
+  b.border:SetColor(unpack(T.ACTION_EDGE))
+  if onClick then b:SetScript("OnClick", onClick) end
+  if tooltip then W.Tip(b, tooltip) end
+  return b
+end
+
+-- A tall button with an arrow (direction "prev" or "next") to page through the destination cards.
+function W.ArrowButton(parent, direction, x, y, width, height, onClick, tooltip)
+  local b = W.NewButton(parent)
+  b:SetSize(width, height)
+  b:SetPoint("TOPLEFT", x, y)
+  b:SetPlate(unpack(T.ARROW))
+  local path = T.TEX.ARROW_PREFIX .. (direction == "prev" and "PrevPage" or "NextPage") .. "-"
+  b.glyph = b:CreateTexture(nil, "ARTWORK")
+  b.glyph:SetSize(width + 4, width + 4)
+  b.glyph:SetPoint("CENTER", 0, 0)
+  b.glyph:SetTexture(path .. "Up")
+  b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then self.glyph:SetTexture(path .. "Down") end end)
+  b:HookScript("OnMouseUp", function(self) self.glyph:SetTexture(path .. "Up") end)
+  local setEnabled = b.SetEnabled
+  function b:SetEnabled(enabled)
+    setEnabled(self, enabled)
+    self.glyph:SetAlpha(enabled and 1 or 0.3)
+    if self.glyph.SetDesaturated then self.glyph:SetDesaturated(not enabled) end
+  end
+  b:SetScript("OnClick", onClick)
+  if tooltip then W.Tip(b, tooltip) end
   return b
 end
 
@@ -195,7 +282,7 @@ function W.Button(parent, text, x, y, width, height, onClick, tooltip, point)
   return b
 end
 
-W.ICON_PATH = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\"
+W.ICON_PATH = T.TEX.ICON_PATH
 
 -- A button that is only an icon (Media/Icons/<name>.tga) on a bordered plate; the text is shown as a tooltip on
 -- hover. Disabled buttons are greyed out. b:SetIcon(name) changes the picture. Position: point (default TOPLEFT) at x, y.
@@ -208,7 +295,7 @@ function W.IconButton(parent, icon, size, x, y, onClick, tooltip, point)
   b.icon:SetAllPoints()
   function b:SetIcon(name) self.icon:SetTexture(name:find("^Interface") and name or (W.ICON_PATH .. name .. ".tga")) end
   b:SetIcon(icon)
-  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+  b:SetHighlightTexture(T.TEX.FLAT, "ADD")
   local hl = b:GetHighlightTexture()
   if hl then hl:SetAlpha(0.18) end
   if onClick then b:SetScript("OnClick", onClick) end
@@ -222,53 +309,72 @@ function W.IconButton(parent, icon, size, x, y, onClick, tooltip, point)
   return b
 end
 
--- A result card: the destination icon, a title and a second line. card:SetSelected(true/false) frames it in gold.
+-- A destination card: a numbered badge, the place, the zone, what it yields and the way there. The border and the title
+-- follow the area colour on the map. card:SetSelected(true/false) lights it up.
 function W.Card(parent, x, y, width, height, onClick)
-  local b = CreateFrame("Button", nil, parent)
+  local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
   b:SetSize(width, height)
   b:SetPoint("TOPLEFT", x, y)
-  b.bg = b:CreateTexture(nil, "BACKGROUND")
-  b.bg:SetAllPoints()
-  b.bg:SetColorTexture(0.1, 0.11, 0.14, 1)
-  b.edge = b:CreateTexture(nil, "BORDER")
-  b.edge:SetPoint("TOPLEFT")
-  b.edge:SetPoint("BOTTOMLEFT")
-  b.edge:SetWidth(3)
-  b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+  -- rounded corners come from the tooltip border; bg and border keep the colour calls of plain textures
+  b:SetBackdrop({
+    bgFile = T.TEX.FLAT, edgeFile = T.TEX.ROUND_EDGE,
+    edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  })
+  b.bg = { SetColorTexture = function(_, r, g, bl, a) b:SetBackdropColor(r, g, bl, a or 1) end }
+  b.border = { SetColor = function(_, r, g, bl) b:SetBackdropBorderColor(r, g, bl, 1) end }
+  b:SetHighlightTexture(T.TEX.FLAT, "ADD")
   local hl = b:GetHighlightTexture()
-  if hl then hl:SetAlpha(0.08) end
-  b.icon = b:CreateTexture(nil, "ARTWORK")
-  b.icon:SetSize(height - 2, height - 2)
-  b.icon:SetPoint("LEFT", 24, 0)
-  b.icon:SetTexture(W.ICON_PATH .. "Destination.tga")
+  if hl then
+    hl:SetAlpha(0.08)
+    hl:ClearAllPoints()
+    hl:SetPoint("TOPLEFT", 4, -4)
+    hl:SetPoint("BOTTOMRIGHT", -4, 4)
+  end
   -- the number of the result, as on the map markers
+  b.badge = b:CreateTexture(nil, "ARTWORK")
+  b.badge:SetSize(22, 22)
+  b.badge:SetPoint("TOPLEFT", 10, -10)
   b.num = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  b.num:SetPoint("LEFT", 8, 0)
-  b.num:SetWidth(16)
-  b.title = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  b.title:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 5, -2)
-  b.title:SetPoint("RIGHT", -4, 0)
+  b.num:SetPoint("CENTER", b.badge, "CENTER", 0, 0)
+  b.title = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  b.title:SetPoint("TOPLEFT", b.badge, "TOPRIGHT", 6, 0)
+  b.title:SetPoint("RIGHT", -6, 0)
   b.title:SetJustifyH("LEFT")
   b.title:SetWordWrap(false)
-  b.sub = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  b.sub:SetPoint("BOTTOMLEFT", b.icon, "BOTTOMRIGHT", 5, 2)
-  b.sub:SetPoint("RIGHT", -4, 0)
-  b.sub:SetJustifyH("LEFT")
-  b.sub:SetWordWrap(false)
+  b.place = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.place:SetPoint("TOPLEFT", b.title, "BOTTOMLEFT", 0, -1)
+  b.place:SetPoint("RIGHT", -6, 0)
+  b.place:SetJustifyH("LEFT")
+  b.place:SetWordWrap(false)
+  b.place:SetTextColor(unpack(T.TEXT_MUTED))
+  b.stat = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.stat:SetPoint("TOPLEFT", 12, -44)
+  b.stat:SetPoint("RIGHT", -6, 0)
+  b.stat:SetJustifyH("LEFT")
+  b.stat:SetWordWrap(false)
+  b.travel = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.travel:SetPoint("TOPLEFT", b.stat, "BOTTOMLEFT", 0, -3)
+  b.travel:SetPoint("RIGHT", -6, 0)
+  b.travel:SetJustifyH("LEFT")
+  b.travel:SetWordWrap(false)
+  b.travel:SetTextColor(unpack(T.TEXT_FAINT))
   b:SetScript("OnClick", onClick)
-  -- the colour of the frame and the number follow the area colour on the map; gold until one is set
+  -- the colours follow the area colour on the map; gold until one is set
   b.color = { 1, 0.82, 0 }
   function b:SetSelected(selected)
     self.selected = selected
     local c = self.color
     if selected then
       self.bg:SetColorTexture(c[1] * 0.2, c[2] * 0.2, c[3] * 0.2, 1)
-      self.edge:SetColorTexture(c[1], c[2], c[3], 1)
+      self.border:SetColor(c[1], c[2], c[3])
+      self.badge:SetColorTexture(c[1] * 0.5, c[2] * 0.5, c[3] * 0.5, 1)
     else
-      self.bg:SetColorTexture(0.1, 0.11, 0.14, 1)
-      self.edge:SetColorTexture(c[1] * 0.4, c[2] * 0.4, c[3] * 0.4, 1)
+      self.bg:SetColorTexture(unpack(T.CARD))
+      self.border:SetColor(c[1] * 0.5, c[2] * 0.5, c[3] * 0.5)
+      self.badge:SetColorTexture(c[1] * 0.25, c[2] * 0.25, c[3] * 0.25, 1)
     end
     self.num:SetTextColor(c[1], c[2], c[3])
+    self.title:SetTextColor(c[1], c[2], c[3])
   end
   function b:SetAreaColor(r, g, bl)
     self.color = { r, g, bl }
@@ -297,10 +403,10 @@ function W.Dropdown(parent, x, y, width, options, onSelect, tooltip)
     local row = CreateFrame("Button", nil, d.popup)
     row:SetSize(width - 8, ROW)
     row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * ROW)
-    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    row:SetHighlightTexture(T.TEX.ROW_HIGHLIGHT, "ADD")
     row.sel = row:CreateTexture(nil, "BACKGROUND")
     row.sel:SetAllPoints()
-    row.sel:SetColorTexture(0.2, 0.6, 1, 0.35)
+    row.sel:SetColorTexture(unpack(T.SELECT))
     row.sel:Hide()
     row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.text:SetPoint("LEFT", 6, 0)
@@ -365,11 +471,11 @@ function W.Slider(parent, x, y, width, label, min, max, step, get, set, fmt, too
   s:SetValueStep(step)
   if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
   s.track = s:CreateTexture(nil, "BACKGROUND")
-  s.track:SetColorTexture(0.35, 0.35, 0.35, 0.9)
+  s.track:SetColorTexture(unpack(T.SCROLL_TRACK))
   s.track:SetPoint("LEFT", 0, 0)
   s.track:SetPoint("RIGHT", 0, 0)
   s.track:SetHeight(4)
-  s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+  s:SetThumbTexture(T.TEX.SLIDER_THUMB)
   local quiet = false
   s:SetScript("OnValueChanged", function(_, value)
     if quiet then return end
@@ -427,9 +533,9 @@ function W.List(parent, x, y, width, height, withIcon, onSelect)
     row:SetSize(width - 26, ROW_H)
     row.sel = row:CreateTexture(nil, "BACKGROUND")
     row.sel:SetAllPoints()
-    row.sel:SetColorTexture(0.2, 0.6, 1, 0.35)
+    row.sel:SetColorTexture(unpack(T.SELECT))
     row.sel:Hide()
-    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    row:SetHighlightTexture(T.TEX.ROW_HIGHLIGHT, "ADD")
     if withIcon then
       row.icon = row:CreateTexture(nil, "ARTWORK")
       row.icon:SetSize(ROW_H - 2, ROW_H - 2)

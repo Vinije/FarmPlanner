@@ -3,7 +3,7 @@ local ADDON, FP = ...
 local Map = {}
 FP.Map = Map
 
-local BLOB = "Interface\\AddOns\\FarmPlanner\\Media\\Blob.tga"
+local BLOB = FP.Theme.TEX.BLOB
 local POLL_INTERVAL = 0.25
 
 local state = { mapId = nil, areas = {}, selected = 1 }
@@ -77,19 +77,233 @@ end
 
 -- Paints an area on frame f (which draws it with its edge and fill textures, inset by `inset` pixels). Areas with a
 -- shape become a cloud of soft spots placed on their spawn points, and f is resized to fit them; the rest stay an ellipse.
+--
+-- The outline is the border of the whole cloud: every spawn point adds a soft bump to a field, and the contour of that
+-- field (marching squares) is the smooth outline that wraps the points, drawn as a glow and a bright core line.
+local CORE_PX = 2
+local FIELD_T = 0.13                 -- a single point gives a circle of 0.8 of the radius
+local SINGLE_R = 0.8
+local CASES = {
+  [1] = { 4, 1 }, [2] = { 1, 2 }, [3] = { 4, 2 }, [4] = { 2, 3 }, [5] = { 4, 1, 2, 3 }, [6] = { 1, 3 },
+  [7] = { 4, 3 }, [8] = { 3, 4 }, [9] = { 1, 3 }, [10] = { 1, 2, 3, 4 }, [11] = { 2, 3 }, [12] = { 2, 4 },
+  [13] = { 1, 2 }, [14] = { 4, 1 },
+}
+
+-- The outline of a cloud as flat segments { x1, y1, x2, y2, ... } in map fractions. Cached on the shape.
+function Map.Contour(shape)
+  if shape.contour then return shape.contour end
+  local pts, rx, ry = shape.pts, shape.r / 1.5, shape.r
+  local u0, v0, u1, v1 = math.huge, math.huge, -math.huge, -math.huge
+  for _, p in ipairs(pts) do
+    u0, u1 = math.min(u0, p.x / rx), math.max(u1, p.x / rx)
+    v0, v1 = math.min(v0, p.y / ry), math.max(v1, p.y / ry)
+  end
+  u0, v0, u1, v1 = u0 - 1.1, v0 - 1.1, u1 + 1.1, v1 + 1.1
+  local step = math.max(0.2, math.max(u1 - u0, v1 - v0) / 90)
+  local nx, ny = math.ceil((u1 - u0) / step), math.ceil((v1 - v0) / step)
+  local field = {}
+  for i = 0, nx do field[i] = {} for j = 0, ny do field[i][j] = 0 end end
+  for _, p in ipairs(pts) do
+    local pu, pv = p.x / rx, p.y / ry
+    local ia, ib = math.max(0, math.floor((pu - 1 - u0) / step)), math.min(nx, math.ceil((pu + 1 - u0) / step))
+    local ja, jb = math.max(0, math.floor((pv - 1 - v0) / step)), math.min(ny, math.ceil((pv + 1 - v0) / step))
+    for i = ia, ib do
+      local du = u0 + i * step - pu
+      for j = ja, jb do
+        local dv = v0 + j * step - pv
+        local d2 = du * du + dv * dv
+        if d2 < 1 then field[i][j] = field[i][j] + (1 - d2) * (1 - d2) end
+      end
+    end
+  end
+  local segs = {}
+  local function at(i, j) return u0 + i * step, v0 + j * step end
+  for i = 0, nx - 1 do
+    for j = 0, ny - 1 do
+      local a, b, c, d = field[i][j], field[i + 1][j], field[i + 1][j + 1], field[i][j + 1]
+      local idx = (a >= FIELD_T and 1 or 0) + (b >= FIELD_T and 2 or 0) + (c >= FIELD_T and 4 or 0) + (d >= FIELD_T and 8 or 0)
+      local case = CASES[idx]
+      if case then
+        local function edge(e)
+          local f1, f2, i1, j1, i2, j2
+          if e == 1 then f1, f2, i1, j1, i2, j2 = a, b, i, j, i + 1, j
+          elseif e == 2 then f1, f2, i1, j1, i2, j2 = b, c, i + 1, j, i + 1, j + 1
+          elseif e == 3 then f1, f2, i1, j1, i2, j2 = d, c, i, j + 1, i + 1, j + 1
+          else f1, f2, i1, j1, i2, j2 = a, d, i, j, i, j + 1 end
+          local t = (FIELD_T - f1) / (f2 - f1)
+          local xa, ya = at(i1, j1)
+          local xb, yb = at(i2, j2)
+          return (xa + (xb - xa) * t) * rx, (ya + (yb - ya) * t) * ry
+        end
+        for k = 1, #case, 2 do
+          local x1, y1 = edge(case[k])
+          local x2, y2 = edge(case[k + 1])
+          segs[#segs + 1], segs[#segs + 2], segs[#segs + 3], segs[#segs + 4] = x1, y1, x2, y2
+        end
+      end
+    end
+  end
+  shape.contour = Map.Smooth(segs)
+  return shape.contour
+end
+
+-- Joins the unordered segments { x1, y1, x2, y2, ... } of a contour into closed loops, thins each loop out and rounds
+-- it with Chaikin corner cutting (a quadratic B-spline), so the border is a smooth curve instead of a grid's steps.
+function Map.Smooth(segs)
+  local function key(x, y) return string.format("%.7f,%.7f", x, y) end
+  local ends, n = {}, #segs / 4
+  for i = 0, n - 1 do
+    local k = i * 4
+    for _, e in ipairs({ key(segs[k + 1], segs[k + 2]), key(segs[k + 3], segs[k + 4]) }) do
+      ends[e] = ends[e] or {}
+      table.insert(ends[e], i)
+    end
+  end
+  local used, out = {}, {}
+  for start = 0, n - 1 do
+    if not used[start] then
+      used[start] = true
+      local k = start * 4
+      local loop = { { segs[k + 1], segs[k + 2] } }
+      local x, y = segs[k + 3], segs[k + 4]
+      local first = key(segs[k + 1], segs[k + 2])
+      while key(x, y) ~= first do
+        loop[#loop + 1] = { x, y }
+        local nextSeg
+        for _, i in ipairs(ends[key(x, y)] or {}) do
+          if not used[i] then nextSeg = i break end
+        end
+        if not nextSeg then break end
+        used[nextSeg] = true
+        local q = nextSeg * 4
+        if key(segs[q + 1], segs[q + 2]) == key(x, y) then x, y = segs[q + 3], segs[q + 4] else x, y = segs[q + 1], segs[q + 2] end
+      end
+      -- thin the loop out, then round it
+      local pts = loop
+      if #pts >= 8 then
+        -- relax the grid's jitter (moving average along the loop) before thinning
+        for _ = 1, 4 do
+          local relaxed, m = {}, #pts
+          for i = 1, m do
+            local p, a, c = pts[(i - 2) % m + 1], pts[i], pts[i % m + 1]
+            relaxed[i] = { (p[1] + 2 * a[1] + c[1]) / 4, (p[2] + 2 * a[2] + c[2]) / 4 }
+          end
+          pts = relaxed
+        end
+        local thin = {}
+        for i = 1, #pts, 2 do thin[#thin + 1] = pts[i] end
+        pts = thin
+      end
+      if #pts >= 3 then
+        for _ = 1, 2 do
+          local rounded = {}
+          for i = 1, #pts do
+            local a, b = pts[i], pts[i % #pts + 1]
+            rounded[#rounded + 1] = { 0.75 * a[1] + 0.25 * b[1], 0.75 * a[2] + 0.25 * b[2] }
+            rounded[#rounded + 1] = { 0.25 * a[1] + 0.75 * b[1], 0.25 * a[2] + 0.75 * b[2] }
+          end
+          pts = rounded
+        end
+        for i = 1, #pts do
+          local a, b = pts[i], pts[i % #pts + 1]
+          out[#out + 1], out[#out + 2], out[#out + 3], out[#out + 4] = a[1], a[2], b[1], b[2]
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- Lines of one layer of the outline (glow or core) on frame f; segs are { x1, y1, x2, y2, ... } in pixels from f's top-left.
+local function drawLines(f, key, sub, segs, thickness, r, g, b, alpha)
+  f[key] = f[key] or {}
+  local pool = f[key]
+  local n = #segs / 4
+  for i = 1, math.max(n, #pool) do
+    local ln = pool[i]
+    if i <= n and alpha > 0 then
+      if not ln then
+        ln = f:CreateLine(nil, "ARTWORK", nil, sub)
+        pool[i] = ln
+      end
+      local k = (i - 1) * 4
+      ln:SetThickness(thickness)
+      ln:SetColorTexture(r, g, b, alpha)
+      -- lines have no end caps, so overshoot slightly to close the gaps at the joints
+      local x1, y1, x2, y2 = segs[k + 1], segs[k + 2], segs[k + 3], segs[k + 4]
+      local dx, dy = x2 - x1, y2 - y1
+      local len = math.sqrt(dx * dx + dy * dy)
+      if len > 0 then
+        local o = thickness * 0.5 / len
+        x1, y1, x2, y2 = x1 - dx * o, y1 - dy * o, x2 + dx * o, y2 + dy * o
+      end
+      ln:SetStartPoint("TOPLEFT", f, x1, -y1)
+      ln:SetEndPoint("TOPLEFT", f, x2, -y2)
+      ln:Show()
+    elseif ln then
+      ln:Hide()
+    end
+  end
+end
+
+local function drawOutline(f, segs, r, g, b, edgeA)
+  if not f.CreateLine then return end
+  local s = FP.RouteView.Settings()
+  local core = FP.RouteView.EDGE_WIDTHS[s.edgeWidth] or CORE_PX
+  local glow = (FP.RouteView.GLOWS[s.edgeGlow] or FP.RouteView.GLOWS[2])[1]
+  -- a soft glow in the area colour, a dark rim that separates the border from the fill, and a bright line on top
+  drawLines(f, "glowLines", 0, segs, core + 5, r, g, b, glow > 0 and edgeA * glow or 0)
+  drawLines(f, "rimLines", 2, segs, core + 2, 0, 0, 0, 0)
+  drawLines(f, "coreLines", 3, segs, core, r + (1 - r) * 0.55, g + (1 - g) * 0.55, b + (1 - b) * 0.55, math.min(1, edgeA * 1.2))
+end
+
+-- The inside of an outline as thin horizontal rectangles { x1, y1, x2, y2 } (pixels from the frame's top-left): each row
+-- is filled between the crossings of the outline, so the fill is as smooth as the border and no wider than it.
+local ROW_PX = 2
+local function scanFill(segs, height)
+  local strips = {}
+  local n = #segs / 4
+  for y = ROW_PX / 2, height, ROW_PX do
+    local xs = {}
+    for i = 0, n - 1 do
+      local k = i * 4
+      local ya, yb = segs[k + 2], segs[k + 4]
+      if (ya <= y) ~= (yb <= y) then
+        xs[#xs + 1] = segs[k + 1] + (y - ya) / (yb - ya) * (segs[k + 3] - segs[k + 1])
+      end
+    end
+    table.sort(xs)
+    for i = 1, #xs - 1, 2 do
+      strips[#strips + 1], strips[#strips + 2] = xs[i], y - ROW_PX / 2
+      strips[#strips + 1], strips[#strips + 2] = xs[i + 1], y + ROW_PX / 2
+    end
+  end
+  return strips
+end
+
+local ELLIPSE_STEPS = 40
+
 function Map.PaintArea(f, anchor, a, W, H, inset, er, eg, eb, fr, fg, fb, fillA, edgeA, minSize)
   local shape = a.shape
   local pts = shape and shape.pts
   if not (pts and #pts > 0) then
-    f:SetSize(math.max(2 * a.rx * W, minSize or 0), math.max(2 * a.ry * H, minSize or 0))
+    local w, h = math.max(2 * a.rx * W, minSize or 0), math.max(2 * a.ry * H, minSize or 0)
+    f:SetSize(w, h)
     f:ClearAllPoints()
     f:SetPoint("CENTER", anchor, "TOPLEFT", a.x * W, -a.y * H)
-    f.edge:Show()
+    f.edge:Hide()
     f.fill:Show()
-    f.edge:SetVertexColor(er, eg, eb, edgeA)
     f.fill:SetVertexColor(fr, fg, fb, fillA)
-    for _, t in ipairs(f.spots or {}) do t:Hide() end
     for _, t in ipairs(f.spotFills or {}) do t:Hide() end
+    for _, t in ipairs(f.fillStrips or {}) do t:Hide() end
+    local segs = {}
+    for i = 0, ELLIPSE_STEPS - 1 do
+      local t1, t2 = i / ELLIPSE_STEPS * 2 * math.pi, (i + 1) / ELLIPSE_STEPS * 2 * math.pi
+      local k = #segs
+      segs[k + 1], segs[k + 2] = w / 2 + (w / 2 - 2) * math.cos(t1), h / 2 + (h / 2 - 2) * math.sin(t1)
+      segs[k + 3], segs[k + 4] = w / 2 + (w / 2 - 2) * math.cos(t2), h / 2 + (h / 2 - 2) * math.sin(t2)
+    end
+    drawOutline(f, segs, er, eg, eb, edgeA)
     return
   end
   local sx, sy = shape.r / 1.5 * W, shape.r * H
@@ -103,36 +317,38 @@ function Map.PaintArea(f, anchor, a, W, H, inset, er, eg, eb, fr, fg, fb, fillA,
   f:SetPoint("CENTER", anchor, "TOPLEFT", (x0 + x1) / 2, -(y0 + y1) / 2)
   f.edge:Hide()
   f.fill:Hide()
-  f.spots, f.spotFills = f.spots or {}, f.spotFills or {}
-  -- overlapping spots add up, so each one is fainter than a single area would be
-  local fade = #pts > 1 and 0.6 or 1
-  for i = 1, math.max(#pts, #f.spots) do
-    local p = pts[i]
-    if p then
-      if not f.spots[i] then
-        local e = f:CreateTexture(nil, "ARTWORK")
-        e:SetTexture(BLOB)
-        local fl = f:CreateTexture(nil, "ARTWORK", nil, 1)
-        fl:SetTexture(BLOB)
-        f.spots[i], f.spotFills[i] = e, fl
+
+  -- the border: the contour in map fractions, moved to this frame's pixels
+  local contour = Map.Contour(shape)
+  local segs = {}
+  for k = 1, #contour, 2 do
+    segs[k] = contour[k] * W - x0
+    segs[k + 1] = contour[k + 1] * H - y0
+  end
+  drawOutline(f, segs, er, eg, eb, edgeA)
+
+  -- the inner area: one flat colour over everything inside the outline
+  f.fillStrips = f.fillStrips or {}
+  local strips = scanFill(segs, y1 - y0)
+  local n = #strips / 4
+  for i = 1, math.max(n, #f.fillStrips) do
+    local t = f.fillStrips[i]
+    if i <= n then
+      if not t then
+        t = f:CreateTexture(nil, "ARTWORK", nil, 1)
+        f.fillStrips[i] = t
       end
-      local e, fl = f.spots[i], f.spotFills[i]
-      local px, py = p.x * W - x0, p.y * H - y0
-      e:SetSize(2 * sx, 2 * sy)
-      e:ClearAllPoints()
-      e:SetPoint("CENTER", f, "TOPLEFT", px, -py)
-      fl:SetSize(math.max(2 * sx - inset, 2), math.max(2 * sy - inset, 2))
-      fl:ClearAllPoints()
-      fl:SetPoint("CENTER", e, "CENTER")
-      e:SetVertexColor(er, eg, eb, edgeA * fade)
-      fl:SetVertexColor(fr, fg, fb, fillA * fade)
-      e:Show()
-      fl:Show()
-    else
-      f.spots[i]:Hide()
-      f.spotFills[i]:Hide()
+      local k = (i - 1) * 4
+      t:SetColorTexture(fr, fg, fb, fillA)
+      t:ClearAllPoints()
+      t:SetPoint("TOPLEFT", f, "TOPLEFT", strips[k + 1], -strips[k + 2])
+      t:SetSize(math.max(strips[k + 3] - strips[k + 1], 0.5), ROW_PX)
+      t:Show()
+    elseif t then
+      t:Hide()
     end
   end
+  for _, t in ipairs(f.spotFills or {}) do t:Hide() end
 end
 
 -- The walking loop of an area, drawn as a closed polyline (with a dot on the first stop) on `host`, a frame

@@ -3,39 +3,45 @@ local ADDON, FP = ...
 -- Positions and sizes of the main window, in one place. Coordinates are offsets from the window's top-left
 -- corner (y is negative downwards). Change a number here and every widget that uses it moves with it.
 FP.Layout = {
-  WIDTH = 1146, HEIGHT = 684,
-  PAGE_BG = { 0.05, 0.052, 0.062 },   -- the colour of the window and of the pages 
+  WIDTH = 1186, HEIGHT = 684,
+  PAGE_BG = FP.Theme.PAGE,   -- the colour of the window and of the pages (set in UI\Theme.lua)
 
-  -- left side: search row, map, result buttons, actions
+  -- left side: search row, map, destination cards
   LEFT = 12,
   SEARCH_Y = -86,
-  ZONE_X = 12, ZONE_W = 196,
-  ITEM_X = 210, ITEM_W = 330,
-  CAT_X = 678, CAT_Y = -85, CAT_W = 110,
-  MODE_X = 548, MODE_Y = -85, MODE_W = 124,
+  ZONE_X = 12, ZONE_W = 170,
+  ITEM_X = 188, ITEM_W = 260,
+  -- the pills at the end of the search row: item kind, mob level, hide elites, hide unknown level
+  CAT_X = 456, CAT_Y = -85, CAT_W = 100,
+  LEVEL_X = 564, LEVEL_W = 92, PILL_Y = -85, PILL_H = 22,
+  ELITE_X = 662, ELITE_W = 80,
+  UNKNOWN_X = 748, UNKNOWN_W = 100,
+  FILTER_POP_W = 232, FILTER_POP_H = 104,
   DROPDOWN_Y = -110, ZONE_DROP_W = 200, ITEM_DROP_W = 340, DROP_H = 262,
-  ITEM_DROP_X = 214, ZONE_DROP_X = 12,
-  MAP_Y = -116, MAP_W = 792, MAP_H = 440,
-  AREA_BTN_X = 78, AREA_BTN_Y = -589, AREA_BTN_W = 162, AREA_BTN_H = 32, AREA_BTN_COL = 166, AREA_BTN_ROW = 34, AREA_BTN_COLS = 4, AREA_BTN_COUNT = 8,
+  ITEM_DROP_X = 192, ZONE_DROP_X = 12,
+  MAP_Y = -116, MAP_W = 832, MAP_H = 440,
+  -- the destination cards: a row of four, with arrows to page through more results
+  CARD_X = 44, CARD_Y = -580, CARD_W = 189, CARD_H = 84, CARD_GAP = 6, CARD_COUNT = 4,
+  ARROW_W = 26, ARROW_LEFT_X = 12, ARROW_RIGHT_X = 824,
 
-  -- right column: summary, filters, details, bottom buttons
-  RIGHT = 830,
+  -- right column: summary, details, bottom buttons
+  RIGHT = 872,
   SUMMARY_Y = -94,
-  FILTER_Y = -126,
-  DETAILS_Y = -214, DETAILS_Y_LISTS = -150, DETAILS_W = 300, DETAILS_H = 420,
-  BOTTOM_BTN_Y = 25, MAIN_BTN = 44, MAIN_BTN_GAP = 16,   -- Navigate and Show on map, centred at the bottom of the side column
+  DETAILS_Y = -140, DETAILS_W = 296, DETAILS_H = 462,
+  PERSONAL_Y = 58,                                    -- the personal rate line, above the buttons
+  ACTION_Y = 20, ACTION_H = 30, ACTION_W = 94, ACTION_GAP = 7,   -- Show on map, Navigate and Start session
   FAV_SIZE = 30,
 
-  -- header: logo and name on a dark strip
+  -- header: logo and name on a dark strip, the mode tabs in the middle
   HEADER_H = 64,
-  LOGO_X = 14, LOGO_SIZE = 52, TITLE_X = 78,
-  BUSY_X = 470,
+  LOGO_X = 14, LOGO_SIZE = 46, TITLE_X = 78,
+  TAB_W = 96, TAB_H = 28,
+  BUSY_X = 760,
   CORNER_BTN = 32, CORNER_GAP = 8, CORNER_MARGIN = 14,   -- history, settings and close buttons
-  HEADER_Y = -72,
+  HEADER_Y = -73,
 
   -- the boxes that separate the sections of the farm tab (x, y, width, height)
-  SECTION_FIND = { x = 8, y = -68, w = 808, h = 504 },
-  SECTION_RESULTS = { x = 8, y = -572, w = 808, h = 100 },
-  SECTION_SIDE = { x = 822, y = -68, w = 316, h = 604 },
-  DIVIDER_Y = -210,
+  SECTION_FIND = { x = 8, y = -68, w = 848, h = 504 },
+  SECTION_RESULTS = { x = 8, y = -572, w = 848, h = 100 },
+  SECTION_SIDE = { x = 862, y = -68, w = 316, h = 604 },
 }

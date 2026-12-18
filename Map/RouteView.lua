@@ -19,10 +19,26 @@ R.SHAPES = { "Round", "Square" }
 
 R.AREA_FILLS = { 0.1, 0.2, 0.3, 0.45 }
 R.AREA_MODES = { "By type", "Single colour" }
+-- custom colours for the fill and the border of the areas; the first entry means "by type" (the automatic colour)
+R.AREA_COLORS = {
+  { name = "Automatic" },
+  { name = "Green", 0.2, 1, 0.3 },
+  { name = "Gold", 1, 0.8, 0.1 },
+  { name = "Orange", 1, 0.5, 0.1 },
+  { name = "Red", 1, 0.25, 0.2 },
+  { name = "Pink", 1, 0.4, 0.8 },
+  { name = "Purple", 0.7, 0.35, 1 },
+  { name = "Blue", 0.3, 0.6, 1 },
+  { name = "Cyan", 0.2, 0.9, 1 },
+  { name = "White", 1, 1, 1 },
+}
+R.EDGE_WIDTHS = { 1, 2, 3, 4, 6 }
+R.GLOWS = { { name = "Off", 0 }, { name = "Soft", 0.3 }, { name = "Strong", 0.6 } }
 
 local DEFAULTS = {
   minimap = false, dots = true, world = false, color = 2, width = 2, alpha = 3, shape = 1,
-  areaFill = 3, areaEdge = true, areaLabels = true, areaMode = 1,
+  areaFill = 1, areaEdge = true, areaLabels = true, areaMode = 1,
+  fillColor = 1, edgeColor = 1, edgeWidth = 2, edgeGlow = 1,
   walkLoops = true,    -- order and draw an area's loop over real terrain (needs Shortest Path Forever)
   backdrop = false,    -- a dimmed map of the zone behind the whole window
 }
@@ -30,7 +46,7 @@ local DEFAULTS = {
 -- yards across the minimap for the zoom levels 0..5, outdoors and indoors
 local OUTDOOR = { 466.67, 400, 333.33, 266.67, 200, 133.33 }
 local INDOOR = { 300, 240, 180, 120, 80, 50 }
-local BLOB = "Interface\\AddOns\\FarmPlanner\\Media\\Blob.tga"
+local BLOB = FP.Theme.TEX.BLOB
 local TICK = 0.05
 
 function R.Settings()
@@ -70,6 +86,12 @@ function R.AreaStyle(area, selected, preview)
   local fill = R.AREA_FILLS[s.areaFill] or 0.3
   if selected then fill = math.min(1, fill + 0.1) end
   if preview then fill = math.min(1, fill + 0.1) end
+  -- custom colours replace the automatic ones, except on the selected area, which stays green
+  if not selected then
+    local fc, ec = R.AREA_COLORS[s.fillColor or 1], R.AREA_COLORS[s.edgeColor or 1]
+    if fc and fc[1] then fr, fg, fb = fc[1], fc[2], fc[3] end
+    if ec and ec[1] then er, eg, eb = ec[1], ec[2], ec[3] end
+  end
   local edge = s.areaEdge and (preview and 0.8 or 0.55) or 0
   return er, eg, eb, fr, fg, fb, fill, edge, s.areaLabels
 end

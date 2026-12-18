@@ -66,41 +66,38 @@ function F.StockLine(a)
   return "|cff9d9d9dStock not checked yet. Some vendors stock only a few of an item; open the vendor window to see.|r"
 end
 
--- Two lines for a result card: the title (vendor or place) and what it yields.
-function F.Card(i, a)
+-- The four lines of a destination card: title (vendor or place), the zone under it, what it yields and the way there.
+function F.CardLines(i, a)
   if a.shopping then
     local names = {}
     for _, it in ipairs(a.stopItems or a.items or {}) do names[#names + 1] = it.name end
-    return a.label, table.concat(names, ", ")
+    return a.label, "", table.concat(names, ", "), ""
   end
+  local eta = FP.Details.Eta(a)
+  local way = eta and ("Travel: " .. eta) or ""
   if a.kind == "npc" then
-    return a.zoneName or F.ZoneName(a), a.distance and F.Distance(a.distance) or ""
+    return a.zoneName or F.ZoneName(a), a.npc and a.npc.name or "", a.distance and F.Distance(a.distance) or "", ""
   end
   if a.kind == "vendor" then
-    return a.vendor.name, (a.distance and F.Distance(a.distance) or "far away") .. F.Stock(a)
+    local stock = F.Stock(a):gsub("^%s+", "")
+    return a.vendor.name, F.ZoneName(a), stock, a.distance and F.Distance(a.distance) or "far away"
   end
-  local title = a.label or a.zoneName or F.ZoneName(a)
-  local eta = FP.Details.Eta(a)
-  local way = eta and ("about " .. eta .. " away")
+  if a.btn and not a.chance and not a.discoverMode then return a.btn, "", "", "" end
+  local zone = a.zoneName or F.ZoneName(a)
+  local title = a.label or zone
+  local place = title ~= zone and zone or ""
   if a.discoverMode then
     local rate = a.discoverMode == "gold" and (FP.Session.FormatMoney(a.goldPerHour or 0) .. "/h")
       or string.format("%.0f XP/h", a.xpPerHour or 0)
-    if way then return a.zoneName .. "  " .. rate, way end
-    return a.zoneName, rate
+    return title, place, rate, way
   end
-  if a.btn and not a.chance then return a.btn, "" end
   local source = a.kind == "gather" and (FP.Mobs.Eligible(a) and "skin" or "node") or "drop"
-  local chanceText = a.chance and source ~= "node" and (F.Chance(a.chance) .. " " .. source) or nil
-  local rateText = a.perHour and string.format("~%.0f/h", a.perHour) or nil
-  if way then
-    if source == "node" then return title .. (rateText and ("  " .. rateText) or ""), way end
-    if chanceText then return title .. "  " .. chanceText, way end
-  end
   local parts = {}
-  if chanceText then parts[#parts + 1] = chanceText end
-  if rateText then parts[#parts + 1] = rateText end
-  return title, table.concat(parts, "  ?  ")
+  if a.chance and source ~= "node" then parts[#parts + 1] = F.Chance(a.chance) .. " " .. source end
+  if a.perHour then parts[#parts + 1] = string.format("~%.0f/h", a.perHour) end
+  return title, place, table.concat(parts, "  -  "), way
 end
+
 
 -- Tooltip title for a result button.
 function F.AreaTooltip(a)

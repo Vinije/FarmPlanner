@@ -177,9 +177,17 @@ function S.Create(parent)
   -- ----- Map areas -----------------------------------------------------------------------------------
   c = category("Map areas")
   c:heading("Farm areas (world map and preview)")
+  c:cycle("Fill colour", "fillColor", R.AREA_COLORS, function(i) return R.AREA_COLORS[i].name end,
+    "Colour of the inside of the areas. Automatic follows the type of the area (see Colour mode).")
   c:cycle("Fill opacity", "areaFill", R.AREA_FILLS, function(i) return string.format("%d%%", R.AREA_FILLS[i] * 100) end,
     "How strongly the inside of an area is coloured.")
   routeCheck(c, "Draw the outline", "areaEdge", "The edge line of the areas.")
+  c:cycle("Border colour", "edgeColor", R.AREA_COLORS, function(i) return R.AREA_COLORS[i].name end,
+    "Colour of the border line of the areas. Automatic follows the type of the area.")
+  c:cycle("Border thickness", "edgeWidth", R.EDGE_WIDTHS, function(i) return R.EDGE_WIDTHS[i] .. " px" end,
+    "Thickness of the bright border line.")
+  c:cycle("Border glow", "edgeGlow", R.GLOWS, function(i) return R.GLOWS[i].name end,
+    "The soft light around the border.")
   routeCheck(c, "Show labels and numbers", "areaLabels", "Names on the world map and numbers on the preview.")
   routeCheck(c, "Dim zone map behind the window", "backdrop", "Draws a faint, colourless map of the selected zone behind the whole window. Off keeps every page one flat dark colour.")
   c:column()

@@ -12,6 +12,7 @@ embeds.xml
 
 # core services
 Core\Meta.lua
+UI\Theme.lua
 Core\Jobs.lua
 Core\Spinner.lua
 Core\DB.lua
