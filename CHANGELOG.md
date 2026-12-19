@@ -1,5 +1,30 @@
 # Farm & Travel Advisor
 
+## v4.0.0
+
+## UI redesign
+- window redesigned: Items / Farm Lists / NPCs tabs in the header, filter pills in the search row (item kind, mob level, hide elites), rounded destination cards aligned to the map preview with a back/forward carousel for more than four results, rounded 3D mob cards with a gradient backdrop, a separated footer and a padded rounded danger bar, a stats box, and your average rate for the area
+- new window border and gold-framed sections
+- Mark on Map, Navigate and Start/Stop Session are now icon-only buttons (tooltips explain them) placed at the bottom of the details column; the session start button can also stop a running session
+- the map preview shows the revealed (explored) parts of the zone
+- map preview legend on the left: a coloured square for Drop, Vendor, Skinning, Herbs and Mining; skinning, herb and mining areas now have their own colours
+- the item type drop-down shows a coloured square per kind, a star for Favourites and nothing for Recent, and grows to fit its text
+- search boxes show a magnifier icon
+- a minimap button opens the planner (left-click) or clears map marks (right-click); it can be hidden in Settings > General
+
+## Map areas
+- smooth, curved area borders with an optional glow
+- new settings for the area fill and border colour, border thickness and glow; defaults: automatic colours, 10% fill opacity, 2px border, glow off, outline on (existing profiles keep their saved values)
+
+## Changes
+- mobs with an unknown level are always hidden; the "Hide unknown" filter was removed
+- all colours, textures, icons and the addon version are now defined in one place each (`UI/Theme.lua` and `Core/Meta.lua`)
+
+## Data update
+- **Drop pairs**
+- **Mobs**
+- **Skinning rates**
+
 ## v3.1.1
 
 ## Bug fixes
