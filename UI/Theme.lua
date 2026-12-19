@@ -86,6 +86,7 @@ FP.Theme.TEX = {
   PANEL_BG = "Interface/Tooltips/UI-Tooltip-Background",       -- fill of panels and pop-ups
   ROW_HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight", -- hovered list row
   SLIDER_THUMB = "Interface\\Buttons\\UI-SliderBar-Button-Horizontal",
+  SEARCH_ICON = "Interface\\Common\\UI-Searchbox-Icon",       -- the magnifier inside search boxes
   ARROW_PREFIX = "Interface\\Buttons\\UI-SpellbookIcon-",      -- + PrevPage-/NextPage- + Up/Down
 
   -- icons
