@@ -73,6 +73,13 @@ FP.Theme.TEX = {
   BLOB = "Interface\\AddOns\\FarmPlanner\\Media\\Blob.tga",   -- soft dot of the map markers and areas
   ICON_PATH = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\", -- icon buttons: <name>.tga
 
+  -- the icons on the three action buttons under the details (made from tools/art by tools/build_icons.py)
+  MARK_ICON = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\MapPin.tga",
+  NAVIGATE_ICON = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\Navigate.tga",
+  START_ICON = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\Start.tga",
+  STOP_ICON = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\Stop.tga",
+  ACTION_ICON_SIZE = 18,
+
   -- flat fills and borders
   FLAT = "Interface\\Buttons\\WHITE8X8",                       -- plain colour fill, hover glow
   ROUND_EDGE = "Interface\\Tooltips\\UI-Tooltip-Border",       -- rounded border of cards and the window

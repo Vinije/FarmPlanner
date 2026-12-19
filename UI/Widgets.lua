@@ -234,12 +234,35 @@ function W.Tab(parent, text, x, y, width, height, onClick, tooltip)
 end
 
 -- A text button with a gold plate for the actions at the bottom of the details; primary ones are brighter.
-function W.ActionButton(parent, text, x, y, width, height, onClick, tooltip, point, primary)
+function W.ActionButton(parent, text, x, y, width, height, onClick, tooltip, point, primary, icon)
   local b = W.NewButton(parent)
   b:SetSize(width, height)
   b:SetPoint(point or "TOPLEFT", x, y)
   b.label:SetFontObject("GameFontNormalSmall")
   b:SetText(text)
+  -- an optional icon (a texture path); with one the button shows only the icon (the text stays for tests)
+  local size = T.TEX.ACTION_ICON_SIZE
+  b.glyph = b:CreateTexture(nil, "ARTWORK")
+  b.glyph:SetSize(size*2.3, size*2.3)
+  b.glyph:SetPoint("CENTER", 0, 0)
+  function b:SetButtonIcon(path)
+    self.glyph:SetShown(path ~= nil)
+    if path then self.glyph:SetTexture(path) end
+    self.label:SetShown(path == nil)
+    -- the icon art has its own frame, so drop the plate, border and rectangular highlight behind it
+    self.plate:SetShown(path == nil)
+    for _, t in ipairs(self.border) do t:SetShown(path == nil) end
+    if path then
+      self:SetHighlightTexture(path, "ADD")
+      local hl = self:GetHighlightTexture()
+      if hl then
+        hl:SetAlpha(0.25)
+        hl:ClearAllPoints()
+        hl:SetAllPoints(self.glyph)
+      end
+    end
+  end
+  b:SetButtonIcon(icon)
   if primary then b:SetPlate(unpack(T.ACTION_PRIMARY)) else b:SetPlate(unpack(T.ACTION)) end
   b.border:SetColor(unpack(T.ACTION_EDGE))
   if onClick then b:SetScript("OnClick", onClick) end

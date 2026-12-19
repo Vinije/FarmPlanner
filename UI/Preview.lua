@@ -64,6 +64,7 @@ function UI.RefreshArt()
   if not mapId then
     f.bgArt:Hide()
     f.previewArt:Hide()
+    f.previewLegend:Hide()
     Map.DrawRoute(f.previewArt.map, nil, 0, 0, false)
     f.previewHint:SetText(UI.state.mode == "npcs" and "Search an NPC above to see where it is on the map."
       or "Search an item above, or pick a zone, to see it on the map.")
@@ -71,6 +72,7 @@ function UI.RefreshArt()
     return
   end
   f.previewArt:Show()
+  f.previewLegend:Show()
   local okBg = f.bgArt:SetMap(mapId, f:GetWidth() - 8, f:GetHeight() - 8)
   if okBg and FP.RouteView.Settings().backdrop then f.bgArt:Show() else f.bgArt:Hide() end
   local ok = f.previewArt:SetMap(mapId, L.MAP_W, L.MAP_H)
@@ -78,9 +80,13 @@ function UI.RefreshArt()
   local art = f.previewArt
   local w, h = ok and art.w or L.MAP_W, ok and art.h or L.MAP_H
   f.preview:SetSize(w + 6, h + 6)
+  -- the legend and the map are centred together in the section
+  local start = L.LEFT + (L.MAP_W + 6 - (w + 6)) / 2
   f.preview:ClearAllPoints()
-  f.preview:SetPoint("TOPLEFT", L.LEFT + (L.MAP_W - w) / 2, L.MAP_Y)
-  UI.LayoutCards(f, L.LEFT + (L.MAP_W - w) / 2, w + 6)
+  f.preview:SetPoint("TOPLEFT", start + L.LEGEND_W, L.MAP_Y)
+  f.previewLegend:ClearAllPoints()
+  f.previewLegend:SetPoint("TOPLEFT", f.preview, "TOPLEFT", -L.LEGEND_W - 40, -8)
+  UI.LayoutCards(f, start + L.LEGEND_W, w + 6)
   art.clip:SetSize(w, h)
   if ok then
     art.map:ClearAllPoints()
@@ -140,7 +146,7 @@ function UI.BuildPreview(f)
   f.bgArt.clip:Hide()
 
   f.preview = FP.Widgets.Panel(f, L.MAP_W + 6, L.MAP_H + 6, 0.7, 12)
-  f.preview:SetPoint("TOPLEFT", L.LEFT, L.MAP_Y)
+  f.preview:SetPoint("TOPLEFT", L.LEFT + L.LEGEND_W, L.MAP_Y)
   f.previewArt = FP.MapArt.Create(f.preview, "fit")
   f.previewArt.markers = {}
   -- white dot: where you stand, to check the preview against the real world map
@@ -166,4 +172,22 @@ function UI.BuildPreview(f)
   f.previewHint:SetPoint("CENTER")
   f.previewHint:SetWidth(420)
   f.previewHint:SetText("Search an item above, or pick a zone, to see it on the map.")
+
+  -- legend left of the preview: a coloured square per area type, one per row
+  local legend = CreateFrame("Frame", nil, f)
+  local ROW = 20
+  legend:SetSize(L.LEGEND_W - 6, #FP.RouteView.LEGEND * ROW)
+  legend:SetPoint("TOPLEFT", f.preview, "TOPLEFT", -L.LEGEND_W + 2, -8)
+  for i, entry in ipairs(FP.RouteView.LEGEND) do
+    local c = FP.RouteView.TYPE_COLORS[entry[1]].fill
+    local sq = legend:CreateTexture(nil, "ARTWORK")
+    sq:SetSize(10, 10)
+    sq:SetPoint("TOPLEFT", 0, -(i - 1) * ROW - 5)
+    sq:SetColorTexture(c[1], c[2], c[3], 1)
+    local text = legend:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    text:SetPoint("LEFT", sq, "RIGHT", 6, 0)
+    text:SetTextColor(0.85, 0.85, 0.85)
+    text:SetText(entry[2])
+  end
+  f.previewLegend = legend
 end

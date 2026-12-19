@@ -19,7 +19,7 @@ FP.Layout = {
   FILTER_POP_W = 232, FILTER_POP_H = 104,
   DROPDOWN_Y = -110, ZONE_DROP_W = 200, ITEM_DROP_W = 340, DROP_H = 262,
   ITEM_DROP_X = 192, ZONE_DROP_X = 12,
-  MAP_Y = -116, MAP_W = 832, MAP_H = 440,
+  MAP_Y = -116, MAP_W = 754, MAP_H = 440, LEGEND_W = 78,   -- the legend sits left of the map; together they fill the section
   -- the destination cards: a row of four, with arrows to page through more results
   CARD_X = 44, CARD_Y = -580, CARD_W = 189, CARD_H = 84, CARD_GAP = 6, CARD_COUNT = 4,
   ARROW_W = 26, ARROW_LEFT_X = 12, ARROW_RIGHT_X = 824,
@@ -28,13 +28,13 @@ FP.Layout = {
   RIGHT = 872,
   SUMMARY_Y = -94,
   DETAILS_Y = -140, DETAILS_W = 296, DETAILS_H = 462,
-  PERSONAL_Y = 58,                                    -- the personal rate line, above the buttons
-  ACTION_Y = 20, ACTION_H = 30, ACTION_W = 94, ACTION_GAP = 7,   -- Show on map, Navigate and Start session
+  PERSONAL_Y = 82,                                    -- the personal rate line, above the buttons
+  ACTION_Y = 34, ACTION_H = 30, ACTION_W = 94, ACTION_GAP = 7,   -- Show on map, Navigate and Start session
   FAV_SIZE = 30,
 
   -- header: logo and name on a dark strip, the mode tabs in the middle
   HEADER_H = 64,
-  LOGO_X = 14, LOGO_SIZE = 46, TITLE_X = 78,
+  LOGO_X = 14, LOGO_SIZE = 40, TITLE_X = 78,
   TAB_W = 96, TAB_H = 28,
   BUSY_X = 760,
   CORNER_BTN = 32, CORNER_GAP = 8, CORNER_MARGIN = 14,   -- history, settings and close buttons

@@ -231,7 +231,7 @@ function D.Summary(state)
     local line3 = ""
     local r = state.result
     if r and r.shopping and #r.stops > 0 then
-      line3 = string.format("\n%d stop%s, ~%s", #r.stops, #r.stops == 1 and "" or "s", F.Hours(r.totalHours))
+      line3 = string.format("\n%d stop%s, ~%s\n", #r.stops, #r.stops == 1 and "" or "s", F.Hours(r.totalHours))
     end
     local shown = #itemName > 24 and (itemName:sub(1, 23) .. "...") or itemName
     return string.format("|TInterface\\Icons\\INV_Scroll_03:18:18:0:0:64:64:5:59:5:59|t |cffffd100%s|r\n%s%s",
@@ -240,7 +240,7 @@ function D.Summary(state)
     return string.format("|cffffd100%s|r\n%s", itemName, state.zone and state.zone.id ~= 0 and ("in " .. state.zone.name) or "the best zones, all of them")
   elseif state.result and state.result.shopping then
     local r = state.result
-    return string.format("|cffffd100%s|r\n%d stop%s, about %s in total", itemName, #r.stops, #r.stops == 1 and "" or "s", F.Hours(r.totalHours))
+    return string.format("|cffffd100%s|r\n%d stop%s, about %s in total\n", itemName, #r.stops, #r.stops == 1 and "" or "s", F.Hours(r.totalHours))
   elseif state.zone and state.zone.id == 0 or not state.zone then
     return string.format("|cffffd100%s|r - vendors, drops and gathering", itemName)
   end
@@ -258,6 +258,7 @@ local function timeText(res)
   if (res.travelHours or 0) <= 0 then return F.Hours(res.totalHours) end
   return string.format("%s (%s farming, %s travelling)", F.Hours(res.totalHours), F.Hours(res.farmHours or 0), F.Hours(res.travelHours))
 end
+
 local function shoppingLines(state, a)
   local res = state.result
   local lines = {}
@@ -275,9 +276,9 @@ local function shoppingLines(state, a)
   end
 
   if a then
-    local where = a.kind == "vendor" and string.format("%s, %s", a.vendor.name, F.ZoneName(a)) or (a.zoneName or F.ZoneName(a))
-    local heading = a.stop and string.format("|cff40ff40Stop %d of %d|r  %s", a.stop, #res.stops, where)
-      or string.format("|cffffd100Alternative place|r  %s", where)
+    local where = a.kind == "vendor" and string.format("\n%s, %s\n", a.vendor.name, F.ZoneName(a)) or (a.zoneName or F.ZoneName(a))
+    local heading = a.stop and string.format("\n|cff40ff40Stop %d of %d|r  %s\n", a.stop, #res.stops, where)
+      or string.format("\n|cffffd100Alternative place|r  %s\n", where)
     lines[#lines + 1] = heading
     if a.leg then lines[#lines + 1] = "Distance from the previous stop (or from you): " .. F.Distance(a.leg) end
     if a.kind == "vendor" then
@@ -374,9 +375,10 @@ function D.Text(state, a)
     local lines = npcLines(a)
     return table.concat(lines, "\n")
   end
+
   if state.mode == "lists" and not (state.result and state.result.shopping) then
     local list = state.item.list and FP.Plan.GetList(state.item.list)
-    local lines = { "|cffffd100Farm list: " .. state.item.name .. "|r" }
+    local lines = { "|cffffd100Farm list: " .. state.item.name .. "|r|r" }
     local needs = list and FP.Plan.Needs(false, list) or {}
     if #needs == 0 then
       lines[#lines + 1] = "This list is empty. Press the pencil at the top to add items, or use Farm Mats in a profession window or /farm need."

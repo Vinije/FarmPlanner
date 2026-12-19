@@ -205,6 +205,21 @@ function S.Create(parent)
       if FP.UI.frame then FP.UI.RenderDetails() end
     end,
     "The game works in yards. Turn this on to see meters (1 yard = 0.9144 m) in the results.")
+  c:heading("Minimap button")
+  c:check("Show the Farm & Travel Advisor button on the minimap", function()
+      local m = FP.DB.Get().minimap
+      return not (m and m.hide)
+    end,
+    function(v)
+      local d = FP.DB.Get()
+      d.minimap = d.minimap or {}
+      d.minimap.hide = not v
+      local icon = LibStub and LibStub("LibDBIcon-1.0", true)
+      if icon then
+        if v then icon:Show("FarmPlanner") else icon:Hide("FarmPlanner") end
+      end
+    end,
+    "Left-click the button to open the planner, right-click to clear the map marks. Drag it to move it around the minimap.")
   c:heading("Session window")
   c:check("Count quest experience in sessions", function() return FP.DB.Get().countQuestXP == true end,
     function(v) FP.DB.Get().countQuestXP = v or nil end,

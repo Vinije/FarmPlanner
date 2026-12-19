@@ -21,6 +21,8 @@ JOBS = {
     "Destination": ("Icons/Destination", 64),
     "Navigate": ("Icons/Navigate", 96),
     "MapPin": ("Icons/MapPin", 96),
+    "Start": ("Icons/Start", 96),
+    "Stop": ("Icons/Stop", 96),
     "MinimapLogo": ("MinimapLogo", 64),
     "Logo": ("Logo", 128),
 }

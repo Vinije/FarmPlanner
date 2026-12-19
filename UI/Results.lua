@@ -102,6 +102,7 @@ function UI.RenderDetails()
   f.goButton:SetEnabled(hasArea and not editing)
   local running = UI.SessionRunning()
   f.startButton:SetText(running and "Stop Session" or "Start Session")
+  f.startButton:SetButtonIcon(running and FP.Theme.TEX.STOP_ICON or FP.Theme.TEX.START_ICON)
   f.startButton:SetEnabled(running or (hasArea and state.item ~= nil and a.kind ~= "vendor" and a.kind ~= "npc" and not editing))
   -- the star favourites the item, or the farm list in the lists mode; the ranking modes have nothing to favourite
   local favOk = state.item ~= nil and (state.mode == "items" or (lists and state.item.list ~= nil))
@@ -357,36 +358,36 @@ function UI.BuildResults(f)
     "Previous destinations")
   f.nextCards = W.ArrowButton(f, "next", L.ARROW_RIGHT_X, L.CARD_Y, L.ARROW_W, L.CARD_H, function() UI.PageCards(1) end,
     "More destinations")
-  UI.LayoutCards(f, L.LEFT, L.MAP_W + 6)
+  UI.LayoutCards(f, L.LEFT + L.LEGEND_W, L.MAP_W + 6)
 
   -- the personal rate and the three actions at the bottom of the right column (the tooltip says what they do)
   f.personal = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   f.personal:SetPoint("BOTTOMLEFT", x, L.PERSONAL_Y)
   f.personal:SetWidth(L.DETAILS_W)
   f.personal:SetJustifyH("LEFT")
-  local function actionButton(slot, text, onClick, tip, primary)
+  local function actionButton(slot, text, onClick, tip, primary, icon)
     return W.ActionButton(f, text, x + slot * (L.ACTION_W + L.ACTION_GAP), L.ACTION_Y, L.ACTION_W, L.ACTION_H, onClick, tip,
-      "BOTTOMLEFT", primary)
+      "BOTTOMLEFT", primary, icon)
   end
   f.mapButton = actionButton(0, "Mark on Map", function()
     local a = UI.CurrentArea()
     if not a then return end
     UI.PushToMap()
     Map.OpenZone(a.mapId)
-  end, "Show on the world map: opens the map at the selected area and marks it.")
+  end, "Show on the world map: opens the map at the selected area and marks it.", nil, FP.Theme.TEX.MARK_ICON)
   f.goButton = actionButton(1, "Navigate", UI.StartNavigation, function()
     if state.mode == "lists" then
       return "Plan farm list: go to the selected stop of the plan. When it is done the next stop is planned from where you are and navigation starts by itself. Uses your navigation addon (Shortest Path Forever, TomTom or the map pin)."
     end
     return "Navigate: sends the selected place to your navigation addon (Shortest Path Forever, TomTom or the map pin, see Settings > General). The session starts when you arrive."
-  end)
+  end, nil, FP.Theme.TEX.NAVIGATE_ICON)
   -- starts when no session runs, stops the running one
   f.startButton = actionButton(2, "Start Session", function()
     if UI.SessionRunning() then FP.Session.Stop() else UI.StartSessionHere() end
   end, function()
     if UI.SessionRunning() then return "Stop the running farming session and save it to the history." end
     return "Start session: start counting a farming session right now (time, drops, xp and gold) without travelling first. You can also stop and start it from the Session HUD."
-  end, true)
+  end, true, FP.Theme.TEX.START_ICON)
 
   -- the farm list editor and favourite buttons sit in the right column's corner
   f.stopNav = W.CloseButton(f, -54, -74, L.FAV_SIZE, function() UI.StopNavigation() end, "Stop navigating and go back to the details")

@@ -64,6 +64,32 @@ function R.Width()
   return R.WIDTHS[R.Settings().width] or 2
 end
 
+-- Automatic colours by area type: edge r,g,b and fill r,g,b. The legend under the preview lists these.
+R.TYPE_COLORS = {
+  drop = { edge = { 1, 0.8, 0.1 }, fill = { 1, 0.7, 0.1 } },
+  vendor = { edge = { 0.3, 0.7, 1 }, fill = { 0.2, 0.5, 1 } },
+  skin = { edge = { 1, 0.45, 0.35 }, fill = { 0.95, 0.35, 0.25 } },
+  herb = { edge = { 0.25, 0.9, 0.8 }, fill = { 0.15, 0.8, 0.7 } },
+  ore = { edge = { 0.8, 0.4, 1 }, fill = { 0.7, 0.3, 1 } },
+  session = { edge = { 1, 0.5, 0.2 }, fill = { 1, 0.45, 0.15 } },
+}
+R.LEGEND = {
+  { "drop", "Drop" }, { "vendor", "Vendor" }, { "skin", "Skinning" }, { "herb", "Herbs" }, { "ore", "Mining" },
+}
+
+-- "drop", "vendor", "skin", "herb", "ore" or "session"
+function R.AreaType(area)
+  if area.kind == "session" then return "session" end
+  if area.kind == "vendor" or area.kind == "npc" then return "vendor" end
+  if area.kind == "gather" then
+    local top = area.npcs and area.npcs[1]
+    local label = top and top.label
+    if label == "skin" or label == "herb" or label == "ore" then return label end
+    return "ore"
+  end
+  return "drop"
+end
+
 -- Colours and opacities for drawing an area: edge r,g,b, fill r,g,b, fill alpha, edge alpha, labels shown.
 -- preview is the (more opaque) look inside the addon window.
 function R.AreaStyle(area, selected, preview)
@@ -74,14 +100,10 @@ function R.AreaStyle(area, selected, preview)
     fr, fg, fb = er, eg, eb
   elseif selected then
     er, eg, eb, fr, fg, fb = 0.1, 1, 0.3, 0.1, 0.9, 0.3
-  elseif area.kind == "session" then
-    er, eg, eb, fr, fg, fb = 1, 0.5, 0.2, 1, 0.45, 0.15
-  elseif area.kind == "gather" then
-    er, eg, eb, fr, fg, fb = 0.8, 0.4, 1, 0.7, 0.3, 1
-  elseif area.kind == "vendor" or area.kind == "npc" then
-    er, eg, eb, fr, fg, fb = 0.3, 0.7, 1, 0.2, 0.5, 1
   else
-    er, eg, eb, fr, fg, fb = 1, 0.8, 0.1, 1, 0.7, 0.1
+    local c = R.TYPE_COLORS[R.AreaType(area)]
+    er, eg, eb = unpack(c.edge)
+    fr, fg, fb = unpack(c.fill)
   end
   local fill = R.AREA_FILLS[s.areaFill] or 0.3
   if selected then fill = math.min(1, fill + 0.1) end
