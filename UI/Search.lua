@@ -249,6 +249,17 @@ function UI.BuildSearch(f)
     if state.mode == "items" and state.item and wasKey ~= Data.CATEGORIES[i].key then UI.Recompute() end
   end, "Only list items of one kind: herbs, ore, skinning, vendor-sold, your favourites or recent items.\nFishing is not available (no data source).")
   f.catDropdown:SetSelected(state.catIdx)
+  -- a colour square per kind (the same colours as the map areas), the star for favourites, nothing for recent
+  for i, cat in ipairs(Data.CATEGORIES) do
+    if cat.key == "fav" then
+      f.catDropdown:SetMarker(i, nil, FP.Theme.TEX.ICON_PATH .. "FavouriteOn.tga")
+    elseif cat.key == "recent" then
+      f.catDropdown:SetMarker(i)
+    else
+      local c = FP.RouteView.TYPE_COLORS[cat.key or "drop"]
+      f.catDropdown:SetMarker(i, c and c.fill)
+    end
+  end
   f.catDropdown.onOpen = function()
     S.itemOpen, S.zoneOpen = false, false
     f.dropdown:Hide()

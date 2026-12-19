@@ -441,6 +441,35 @@ function W.Dropdown(parent, x, y, width, options, onSelect, tooltip)
     end)
     d.rows[i] = row
   end
+  -- the pop-up grows to fit the longest option (room for the marker included)
+  local popupW = width
+  for _, row in ipairs(d.rows) do
+    local tw = row.text:GetStringWidth()
+    popupW = math.max(popupW, (type(tw) == "number" and math.ceil(tw) or 0) + 24 + 16)
+  end
+  if popupW > width then
+    d.popup:SetWidth(popupW)
+    for _, row in ipairs(d.rows) do row:SetWidth(popupW - 8) end
+  end
+  -- a small marker in front of an option: a colour square (color = {r,g,b}) or an icon (a texture path)
+  function d:SetMarker(i, color, icon)
+    local row = self.rows[i]
+    if not row then return end
+    row.marker = row.marker or row:CreateTexture(nil, "ARTWORK")
+    row.marker:ClearAllPoints()
+    if icon then
+      row.marker:SetSize(14, 14)
+      row.marker:SetTexture(icon)
+      row.marker:SetVertexColor(1, 1, 1)
+    elseif color then
+      row.marker:SetSize(10, 10)
+      row.marker:SetColorTexture(color[1], color[2], color[3], 1)
+    end
+    row.marker:SetPoint("LEFT", 6, 0)
+    row.marker:SetShown(icon ~= nil or color ~= nil)
+    row.text:ClearAllPoints()
+    row.text:SetPoint("LEFT", 24, 0)
+  end
   function d:SetSelected(i)
     self.selected = i
     self.button:SetText(options[i] and options[i].text or "")
