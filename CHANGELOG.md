@@ -1,5 +1,15 @@
 # Farm & Travel Advisor
 
+## v4.0.1
+
+## Data update
+- **Drop pairs:** drop counts and rates updated (about 3,000 lines of drop data changed)
+- **Market prices:** auction house prices refreshed for all regions
+- **Gathering and skinning:** herb, ore and skinning nodes and rates updated
+- **NPCs, vendors and spawns:** NPC, vendor and spawn data updated, a few new vendor entries
+- **Mobs:** mob levels updated
+- **Recipes and item names:** recipe data refreshed, new item names added
+
 ## v4.0.0
 
 ## UI redesign
@@ -24,6 +34,7 @@
 - **Drop pairs**
 - **Mobs**
 - **Skinning rates**
+
 
 ## v3.1.1
 
