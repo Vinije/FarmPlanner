@@ -441,6 +441,44 @@ def main():
         if npc not in levels and f[1].isdigit() and f[2].isdigit() and f[4].isdigit():
             levels[npc] = "%s-%s|%s" % (f[1], f[2], f[4])
 
+    # Dungeon and raid bosses have no spawn data of their own, so they stand at the instance entrance on the outdoor map,
+    # which is where you go to farm them. Their loot (item:boss:s, seen by players, no rate) gets the modest default
+    # and ranks last. Instances without a known entrance are skipped.
+    dg_t = read(os.path.join(src, "Dungeons.lua"))
+    dungeon_bosses = 0
+    for line in ns_table(dg_t, "dungeons").split("\n"):
+        d = re.match(r"^\[(\d+)\]=\{(.*)\},?$", line)
+        if not d:
+            continue
+        f = dict((k, v.strip('"')) for k, v in re.findall(r'(\w+)=("(?:[^"\\]|\\.)*"|[^,]*)', d.group(2)))
+        by_map = {}
+        for tok in f.get("ent", "").split():
+            v = int(tok, 36)
+            mp = v // 10 ** 6
+            by_map[mp] = by_map.get(mp, "") + enc_spot((v % 10 ** 6) // 1000, v % 1000)
+        if not by_map:
+            continue
+        override = dict(p.split(":", 1) for p in f.get("npc", "").split() if ":" in p)
+        lv = [int(n) for n in f.get("lv", "0:0").split(":")[:2]]
+        boss_npc = {}
+        for tok in f.get("boss", "").split("|"):
+            idx, _, rest = tok.partition(":")
+            npc, _, name = rest.partition(":")
+            if not (idx.isdigit() and npc.isdigit() and name):
+                continue
+            npc = int(override.get(idx, npc))
+            boss_npc[int(idx)] = npc
+            add_spawn(npc, name, by_map)
+            if npc in spawn and lv[0] > 0 and lv[1] >= lv[0]:
+                levels.setdefault(npc, "%d-%d|3" % (lv[0], lv[1]))
+            dungeon_bosses += 1
+        for tok in f.get("loot", "").split():
+            item, _, rest = tok.partition(":")
+            idx, _, kind = rest.partition(":")
+            if item.isdigit() and idx.isdigit() and kind == "s" and int(idx) in boss_npc:
+                put(int(item), boss_npc[int(idx)], 100, 6)
+    print("dungeon bosses placed at their entrances:", dungeon_bosses)
+
     xp_t = read(os.path.join(src, "QuestXP.lua"))
     packed = re.search(r"^local packed = \{\n(.*?)^\}", xp_t, re.S | re.M)
     for lv, s in re.findall(r'^\[(\d+)\]="([^"]*)"', packed.group(1) if packed else "", re.M):

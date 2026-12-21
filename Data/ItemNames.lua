@@ -6384,6 +6384,7 @@ FP.ItemNames = {
 [11835]="1Gorishi Queen Brain",
 [11837]="1Gorishi Scent Gland",
 [11839]="3Chief Architect's Monocle",
+[11840]="1Master Builder's Shirt",
 [11841]="3Senior Designer's Pantaloons",
 [11842]="3Lead Surveyor's Mantle",
 [11845]="1Handmade Leather Bag",

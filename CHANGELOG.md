@@ -3,6 +3,7 @@
 ## v4.0.1
 
 ## Data update
+- **Dungeons and raids:** about 250 dungeon and raid bosses are now placed at their instance entrance on the outdoor map, so they show up as destinations when you search an item they drop (in the Zone list) and in NPC mode, with their levels and loot players have seen (no measured rate, so a modest default is used). Instances without a known entrance (for example Naxxramas) are not included
 - **Drop pairs:** drop counts and rates updated (about 3,000 lines of drop data changed)
 - **Market prices:** auction house prices refreshed for all regions
 - **Gathering and skinning:** herb, ore and skinning nodes and rates updated
