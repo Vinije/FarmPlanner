@@ -18,7 +18,7 @@ end
 function Format.DungeonOf(area)
   local firstNpc = (area.npcs and area.npcs[1]) or area.npc
   local zoneName = area.zoneName or Data.ZoneName(area.mapId) or ("map " .. area.mapId)
-  return firstNpc and Data.NpcDungeon(firstNpc.id), zoneName
+  return firstNpc and Data.NpcDungeon(firstNpc.id, area.mapId), zoneName
 end
 
 function Format.ZoneName(area)

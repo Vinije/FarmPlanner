@@ -252,6 +252,11 @@ function Details.NavText(state, area)
   return table.concat(lines, "\n")
 end
 
+local function formatItemIcon(itemId)
+  local _, _, icon = FP.Data.GetItemInfo(itemId)
+  return string.format("|T%s:14:14:0:0:64:64:5:59:5:59|t ", icon or 134400)
+end
+
 function Details.Summary(state)
   local zoneName = state.zone and state.zone.name or "-"
   local itemName = state.item and state.item.name or nil
@@ -293,11 +298,6 @@ function Details.Summary(state)
     return string.format("%s|cffffd100%s|r%s", icon, itemName, suffix)
   end
   return string.format("|cffffd100%s|r in |cffffd100%s|r", itemName, zoneName)
-end
-
-local function formatItemIcon(itemId)
-  local _, _, icon = FP.Data.GetItemInfo(itemId)
-  return string.format("|T%s:14:14:0:0:64:64:5:59:5:59|t ", icon or 134400)
 end
 
 local function formatPlanTotalTime(result)

@@ -720,17 +720,21 @@ function Data.ZoneName(mapId)
   return (getZoneInfo(mapId))
 end
 
-function Data.NpcDungeon(npcId)
+function Data.NpcDungeon(npcId, mapId)
   if not FP.DungeonData or type(npcId) ~= "number" then return nil end
   if not npcDungeonCache then
     npcDungeonCache = {}
     for _, dungeon in pairs(FP.DungeonData) do
       for idStr in (dungeon.mobs or ""):gmatch("%d+") do
-        npcDungeonCache[tonumber(idStr)] = dungeon.name
+        npcDungeonCache[tonumber(idStr)] = { name = dungeon.name, mapId = dungeon.mapId }
       end
     end
   end
-  return npcDungeonCache[npcId]
+  local entry = npcDungeonCache[npcId]
+  if not entry then return nil end
+  -- Only report the dungeon when the area is on the dungeon's actual entrance zone (if known)
+  if mapId and entry.mapId and entry.mapId ~= mapId then return nil end
+  return entry.name
 end
 
 function Data.GetZones()
