@@ -254,10 +254,21 @@ function Widgets.ActionButton(parent, text, x, y, width, height, onClick, toolti
   button.glyph:SetSize(iconSize, iconSize)
   button.glyph:SetPoint("CENTER", 0, 0)
 
+  button.caption = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  button.caption:SetPoint("TOP", button.glyph, "BOTTOM", 0, 2)
+  button.caption:SetTextColor(unpack(Theme.TEXT_MUTED))
+
+  local baseSetText = button.SetText
+  function button:SetText(text)
+    baseSetText(self, text)
+    if self.caption then self.caption:SetText(self.text) end
+  end
+
   function button:SetButtonIcon(path)
     self.glyph:SetShown(path ~= nil)
     if path then self.glyph:SetTexture(path) end
     self.label:SetShown(path == nil)
+    self.caption:SetShown(path ~= nil)
     self.plate:SetShown(path == nil)
     for _, edge in ipairs(self.border) do edge:SetShown(path == nil) end
     if path then
@@ -419,7 +430,7 @@ function Widgets.Card(parent, x, y, width, height, onClick)
       self.border:SetColor(c[1] * 0.5, c[2] * 0.5, c[3] * 0.5)
       self.badge:SetColorTexture(c[1] * 0.25, c[2] * 0.25, c[3] * 0.25, 1)
     end
-    self.num:SetTextColor(c[1], c[2], c[3])
+    self.num:SetTextColor(1, 1, 1)
     self.title:SetTextColor(c[1], c[2], c[3])
   end
 

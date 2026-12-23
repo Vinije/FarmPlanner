@@ -70,9 +70,11 @@ local function updateDungeonCaption(card, npc)
   local dungeonName = npc and npc.id and FP.Data.NpcDungeon(npc.id)
   if not dungeonName then
     card.where:SetText("")
+    if card.whereBg then card.whereBg:Hide() end
     return
   end
-  card.where:SetText("|cff66ccff" .. dungeonName .. "|r" .. (card.zone and ("\n|cffbbbbbb" .. card.zone .. "|r") or ""))
+  card.where:SetText("|cff66ccff" .. dungeonName .. "|r")
+  if card.whereBg then card.whereBg:Show() end
 end
 
 local function showMobTooltip(card)
@@ -256,6 +258,10 @@ local function createMobCard(parent, gridIndex, width, modelHeight)
 
   card.whereFrame = CreateFrame("Frame", nil, card)
   card.whereFrame:SetFrameLevel(card.model:GetFrameLevel() + 3)
+  card.whereBg = card.whereFrame:CreateTexture(nil, "BACKGROUND")
+  card.whereBg:SetAllPoints()
+  card.whereBg:SetColorTexture(0, 0, 0, 0.72)
+  card.whereBg:Hide()
   card.where = card.whereFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   card.where:SetJustifyH("CENTER")
   card.where:SetShadowOffset(1, -1)

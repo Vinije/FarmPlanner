@@ -100,8 +100,8 @@ function Format.CardLines(_, area)
   local dungeonName, plainZone = Format.DungeonOf(area)
   local zoneName = Format.ZoneName(area)
   local title = area.label or zoneName
-  if dungeonName and not area.label then
-    title, zoneName = dungeonName, plainZone
+  if dungeonName then
+    zoneName = dungeonName
   end
   local place = title ~= zoneName and zoneName or ""
 

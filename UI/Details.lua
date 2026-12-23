@@ -287,7 +287,10 @@ function Details.Summary(state)
     local result = state.result
     return string.format("|cffffd100%s|r\n%d stop%s, about %s in total\n", itemName, #result.stops, #result.stops == 1 and "" or "s", Format.Hours(result.totalHours))
   elseif (state.zone and state.zone.id == 0) or not state.zone then
-    return string.format("|cffffd100%s|r - vendors, drops and gathering", itemName)
+    local icon = (state.item and state.item.id and state.item.id > 0) and formatItemIcon(state.item.id) or ""
+    local count = state.result and state.result.areas and #state.result.areas or 0
+    local suffix = count > 0 and string.format(" (%d spot%s)", count, count == 1 and "" or "s") or ""
+    return string.format("%s|cffffd100%s|r%s", icon, itemName, suffix)
   end
   return string.format("|cffffd100%s|r in |cffffd100%s|r", itemName, zoneName)
 end
@@ -488,7 +491,16 @@ function Details.Text(state, area)
 
   local isMobCardArea = (area.kind ~= "vendor" and area.kind ~= "gather" and area.kind ~= "session")
     or (area.kind == "gather" and FP.Mobs.Eligible(area))
-  if isMobCardArea then return table.concat(lines, "\n") end
+  if isMobCardArea then
+    if area.kind ~= "vendor" and not area.discoverMode and state.item.id and state.item.id > 0 then
+      local compare = FP.Plan.CompareLines(state.item.id, area)
+      if #compare > 0 then
+        lines[#lines + 1] = ""
+        for _, line in ipairs(compare) do lines[#lines + 1] = line end
+      end
+    end
+    return table.concat(lines, "\n")
+  end
 
   if area.kind ~= "vendor" and not area.discoverMode and state.item.id and state.item.id > 0 then
     lines[#lines + 1] = ""

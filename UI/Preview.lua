@@ -28,6 +28,13 @@ local function getOrCreateMarker(index)
   marker.pct:SetPoint("CENTER")
   marker.pct:SetTextColor(1, 1, 1)
 
+  marker.iconBg = marker:CreateTexture(nil, "OVERLAY", nil, 1)
+  marker.iconBg:SetSize(30, 30)
+  marker.iconBg:SetPoint("CENTER")
+  marker.iconBg:SetTexture(BLOB_TEXTURE)
+  marker.iconBg:SetVertexColor(0, 0, 0, 0.7)
+  marker.iconBg:Hide()
+
   marker.icon = marker:CreateTexture(nil, "OVERLAY", nil, 2)
   marker.icon:SetSize(24, 24)
   marker.icon:SetPoint("CENTER")
@@ -131,6 +138,7 @@ function UI.RefreshArt()
         local hasRate = area.chance ~= nil and not area.discoverMode
         local dungeon = Format.DungeonOf(area)
         marker.icon:SetShown(dungeon ~= nil)
+        if marker.iconBg then marker.iconBg:SetShown(dungeon ~= nil) end
         marker.num:SetShown(showLabels and not hasRate and not dungeon)
         marker.num:SetText(i)
         marker.pct:SetShown(showLabels and hasRate and not dungeon)
