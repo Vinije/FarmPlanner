@@ -3,7 +3,7 @@
 ## v4.0.1
 
 ## Data update
-- **Dungeons and raids:** about 250 dungeon and raid bosses are now placed at their instance entrance on the outdoor map, so they show up as destinations when you search an item they drop (in the Zone list) and in NPC mode, with their levels and loot players have seen (no measured rate, so a modest default is used). Instances without a known entrance (for example Naxxramas) are not included
+- **Dungeons and raids:** about 250 bosses and about 170 trash mobs (single creatures and named groups from the dungeon journal) from 34 dungeons and raids are placed at their instance entrance on the outdoor map, so searching an item they drop marks the entrance ("(Deadmines dungeon entrance)"), shows the boss and trash cards with 3D previews and their drops, and Navigate guides you to the entrance. The addon draws no dungeon maps. No source has trash spawn positions, and drop rates are modest defaults. Instances without a known entrance (for example Naxxramas) are not included
 - **Drop pairs:** drop counts and rates updated (about 3,000 lines of drop data changed)
 - **Market prices:** auction house prices refreshed for all regions
 - **Gathering and skinning:** herb, ore and skinning nodes and rates updated

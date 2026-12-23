@@ -29,6 +29,7 @@ Data\ItemNames.lua
 Data\MarketData.lua
 Data\RecipeData.lua
 Data\SpawnData.lua
+Data\DungeonData.lua
 Data\NpcData.lua
 World\Data.lua
 World\Export.lua

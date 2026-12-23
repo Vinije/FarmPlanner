@@ -1,10 +1,12 @@
 local _, FP = ...
 
 -- Hand-maintained travel data (coordinates in percent of the zone map, approximate). Zone names must match
--- the client's zone names; nodes whose zone is unknown to the client are skipped. Flight points you have
--- opened in game are learned exactly (see Travel.lua) and replace the approximate ones of that continent.
--- nodes: kind|faction (A, H or N for both)|zone|name|x|y     kind: fp (flight point), dock, hub
--- links: kind|from|to|seconds (average wait included)|faction
+-- the client's zone names; nodes whose zone is unknown to the client are skipped. Flight points discovered
+-- in game are learned exactly (see Travel.lua) and replace the approximate ones on that continent.
+--
+-- nodes:     kind|faction (A, H, or N)|zone|name|x|y     (kind: fp, dock, hub, dungeon)
+-- links:     kind|from|to|seconds (avg wait included)|faction
+-- teleports: spellId|key|label|destinationNode (or @hearth)|seconds|faction
 FP.TravelData = {
   nodes = [=[
 fp|A|Stormwind City|Stormwind|66.3|62.1
@@ -120,7 +122,7 @@ zeppelin|Undercity zeppelin tower|Grom'gol zeppelin tower|330|H
 tram|Deeprun Tram (Stormwind)|Deeprun Tram (Ironforge)|150|A
 walk|Darnassus|Rut'theran Village|90|A
 ]=],
-  -- spell id|key|label|destination node (or @hearth)|seconds|faction
+  -- spellId|key|label|destinationNode (or @hearth)|seconds|faction
   teleports = [=[
 3561|tp_stormwind|Teleport: Stormwind|Stormwind|12|A
 3562|tp_ironforge|Teleport: Ironforge|Ironforge|12|A

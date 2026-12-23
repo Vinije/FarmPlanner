@@ -1,24 +1,26 @@
-local ADDON, FP = ...
+local _, FP = ...
 
--- Distance units: the game measures in yards; players can switch the display to meters in Settings > General.
--- Every distance shown to the player goes through here.
-local U = {}
-FP.Units = U
+-- Distance unit conversion and formatting.
+-- WoW coordinates/distances are in yards; users may toggle metric display in Settings.
+local Units = {}
+FP.Units = Units
 
 local METERS_PER_YARD = 0.9144
 
-function U.IsMetric()
+function Units.IsMetric()
   return FP.DB.Get().metric == true
 end
 
-function U.SetMetric(on)
-  FP.DB.Get().metric = on and true or nil
+function Units.SetMetric(enabled)
+  FP.DB.Get().metric = enabled and true or nil
 end
 
--- "320 yd" / "292 m", and "1.2 km" for long distances in either unit.
-function U.Distance(yards)
-  local m = U.IsMetric()
-  local v = m and yards * METERS_PER_YARD or yards
-  if v >= 1000 then return string.format("%.1f km", v / 1000) end
-  return string.format("%.0f %s", v, m and "m" or "yd")
+-- Formats a distance in yards as "320 yd" / "292 m", or "1.2 km" for long distances.
+function Units.Distance(yards)
+  local useMetric = Units.IsMetric()
+  local value = useMetric and (yards * METERS_PER_YARD) or yards
+  if value >= 1000 then
+    return string.format("%.1f km", value / 1000)
+  end
+  return string.format("%.0f %s", value, useMetric and "m" or "yd")
 end

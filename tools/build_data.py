@@ -446,6 +446,7 @@ def main():
     # and ranks last. Instances without a known entrance are skipped.
     dg_t = read(os.path.join(src, "Dungeons.lua"))
     dungeon_bosses = 0
+    instances = {}
     for line in ns_table(dg_t, "dungeons").split("\n"):
         d = re.match(r"^\[(\d+)\]=\{(.*)\},?$", line)
         if not d:
@@ -458,9 +459,13 @@ def main():
             by_map[mp] = by_map.get(mp, "") + enc_spot((v % 10 ** 6) // 1000, v % 1000)
         if not by_map:
             continue
+        iid = int(d.group(1))
+        info = instances[iid] = dict(name=f.get("n", ""), kind=f.get("kind", "dungeon"), by_map=by_map, bosses={},
+                                     ent=int(f["ent"].split()[0], 36), lv=(0, 0))
         override = dict(p.split(":", 1) for p in f.get("npc", "").split() if ":" in p)
         lv = [int(n) for n in f.get("lv", "0:0").split(":")[:2]]
-        boss_npc = {}
+        info["lv"] = tuple(lv)
+        boss_npc = info["bosses"]
         for tok in f.get("boss", "").split("|"):
             idx, _, rest = tok.partition(":")
             npc, _, name = rest.partition(":")
@@ -468,9 +473,7 @@ def main():
                 continue
             npc = int(override.get(idx, npc))
             boss_npc[int(idx)] = npc
-            add_spawn(npc, name, by_map)
-            if npc in spawn and lv[0] > 0 and lv[1] >= lv[0]:
-                levels.setdefault(npc, "%d-%d|3" % (lv[0], lv[1]))
+            info.setdefault("names", {})[npc] = name
             dungeon_bosses += 1
         for tok in f.get("loot", "").split():
             item, _, rest = tok.partition(":")
@@ -478,6 +481,96 @@ def main():
             if item.isdigit() and idx.isdigit() and kind == "s" and int(idx) in boss_npc:
                 put(int(item), boss_npc[int(idx)], 100, 6)
     print("dungeon bosses placed at their entrances:", dungeon_bosses)
+
+
+    # Dungeon and raid bosses have no spawn data, and trash has none anywhere, so both stand at the instance entrance on
+    # the outdoor map (where you go to farm them). Trash comes from LootInsight's dungeon journal (single creatures and
+    # named groups with their drops). The addon draws no dungeon maps.
+    def norm(s):
+        return re.sub(r"[^a-z0-9]", "", re.sub(r"^the ", "", s.lower()))
+
+    journal = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(src))), "LootInsight", "core",
+                           "DungeonDatabaseData.lua")
+    trash_mobs = 0
+    if os.path.isfile(journal):
+        jt = read(journal)
+        sources = {}
+        for sid, nm, kind, items in re.findall(r'^\s*\[(\d+)\]=\{name="([^"]*)",de="[^"]*",kind="(\w+)",items=\{([\d,]*)\}', jt, re.M):
+            sources[int(sid)] = (nm, kind, [int(i) for i in items.split(",") if i])
+        by_norm = dict((norm(i["name"]), iid) for iid, i in instances.items())
+        journal_list = re.findall(r'^\s*\{id=\d+,name="([^"]*)",de="[^"]*",incomplete=\w+,sources=\{([\d,]*)\}\}', jt, re.M)
+
+        # Dungeons only the journal knows (no ForeverDB entry): the entrance map comes from LootInsight's travel list, the
+        # spot and level range from our own TravelData.
+        travel_map = {}
+        zt = os.path.join(os.path.dirname(journal), "ZoneTravelData.lua")
+        if os.path.isfile(zt):
+            for mp, nm in re.findall(r'\["map"\]=(\d+),\["name"\]="([^"]*)",\["de"\]="[^"]*",\["faction"\]=\d,\["atlas"\]="Dungeon"', read(zt)):
+                travel_map[norm(nm)] = int(mp)
+        travel_spot = {}
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Travel", "TravelData.lua"), encoding="utf-8") as fh:
+            for nm, lo, hi, x, y in re.findall(r"^\s*dungeon\|\w\|[^|]*\|([^|(]*?)\s*\(dungeon (\d+)-(\d+)[^)]*\)\|([\d.]+)\|([\d.]+)", fh.read(), re.M):
+                travel_spot[norm(nm)] = (int(lo), int(hi), float(x), float(y))
+        # Our travel list has the exact entrance spots; ForeverDB's are rougher, so they replace them (single-entrance dungeons).
+        moved = 0
+        for iid, info in instances.items():
+            t = travel_spot.get(norm(info["name"]))
+            if t and len(info["by_map"]) == 1:
+                mp = next(iter(info["by_map"]))
+                info["by_map"] = {mp: enc_spot(t[2] * 10, t[3] * 10)}
+                info["ent"] = mp * 10 ** 6 + int(t[2] * 10) * 1000 + int(t[3] * 10)
+                moved += 1
+        print("dungeon entrances taken from the travel list:", moved, "of", len(instances))
+        next_id = 9001
+        for jname, srcs in journal_list:
+            if by_norm.get(norm(jname)) or ":" in jname or norm(jname) == "stockade":
+                continue
+            key = norm(jname)
+            if key not in travel_map or key not in travel_spot:
+                continue
+            lo, hi, x, y = travel_spot[key]
+            mp = travel_map[key]
+            iid = next_id
+            next_id += 1
+            info = instances[iid] = dict(name=jname, kind="dungeon", by_map={mp: enc_spot(x * 10, y * 10)}, bosses={},
+                                         ent=mp * 10 ** 6 + int(x * 10) * 1000 + int(y * 10), lv=(lo, hi), names={})
+            by_norm[key] = iid
+            for sid in [int(s) for s in srcs.split(",") if s]:
+                nm, kind, items = sources.get(sid, (None, None, []))
+                if kind == "boss":
+                    info["bosses"][len(info["bosses"]) + 1] = sid
+                    info["names"][sid] = nm
+                    for item in items:
+                        put(item, sid, 100, 6)
+        alias = {"stockade": "stormwindstockade", "lowerblackrockspire": "blackrockspire",
+                 "upperblackrockspire": "blackrockspire"}
+        for jname, srcs in journal_list:
+            key = norm(jname.split(":")[0]) if ":" in jname else norm(jname)
+            iid = by_norm.get(norm(jname)) or by_norm.get(alias.get(key, key))
+            if iid is None:
+                continue
+            info = instances[iid]
+            for sid in [int(s) for s in srcs.split(",") if s]:
+                nm, kind, items = sources.get(sid, (None, None, []))
+                if kind != "trash":
+                    continue
+                info.setdefault("trash", set()).add(sid)
+                add_spawn(sid, nm, info["by_map"])
+                if info["lv"][0] > 0:
+                    levels.setdefault(sid, "%d-%d|0" % info["lv"])
+                for item in items:
+                    put(item, sid, 100, 6)
+                trash_mobs += 1
+    for iid, info in instances.items():
+        for npc, name in info.get("names", {}).items():
+            add_spawn(npc, name, info["by_map"])
+            if info["lv"][0] > 0 and info["lv"][1] >= info["lv"][0]:
+                levels.setdefault(npc, "%d-%d|3" % info["lv"])
+    # Earlier builds put these creatures on dungeon floor maps (ids from 100000); the baked base layer still has them.
+    for npc in spawn:
+        for mp in [m for m in spawn[npc][1] if m >= 100000]:
+            del spawn[npc][1][mp]
+    print("dungeon trash mobs placed:", trash_mobs, "dungeons:", len(instances))
 
     xp_t = read(os.path.join(src, "QuestXP.lua"))
     packed = re.search(r"^local packed = \{\n(.*?)^\}", xp_t, re.S | re.M)
@@ -690,6 +783,15 @@ def main():
             kept += 1
     out.append("}\n")
     write("SpawnData.lua", out)
+
+    out = head + ["-- [instanceId] = { name, kind, mobs = \"npc ids\" } the bosses and trash that stand at the dungeon's entrance in SpawnData\n",
+                  "FP.DungeonData = {\n"]
+    for iid in sorted(instances):
+        i = instances[iid]
+        mobs = sorted(set(i.get("names", {})) | i.get("trash", set()))
+        out.append("[%d]={name=%s,kind=%s,mobs=%s},\n" % (iid, q(i["name"]), q(i["kind"]), q(" ".join(map(str, mobs)))))
+    out.append("}\n")
+    write("DungeonData.lua", out)
 
     out = head + ["-- npc = \"min-max|rank\" (rank 1 elite, 2 rare elite, 3 boss, 4 rare)\n", "FP.MobLevels = {\n"]
     out += ["[%d]=%s,\n" % (n, q(levels[n])) for n in sorted(levels)]

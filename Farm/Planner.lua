@@ -1,12 +1,13 @@
-local ADDON, FP = ...
+local _, FP = ...
 
 local Planner = {}
 FP.Planner = Planner
 
--- World map zones are roughly 3:2, so distances are measured with x stretched by this factor.
-local ASPECT = 1.5
--- Travel time of a farm list plan: an average of running and mounted speed, and a guess when the distance is unknown.
-local TRAVEL_YARDS_PER_SEC, UNKNOWN_LEG_HOURS = 12, 3 / 60
+-- World map zones are roughly 3:2, so x is scaled by this factor when computing Euclidean distance.
+local ZONE_ASPECT_RATIO = 1.5
+local TRAVEL_YARDS_PER_SEC = 12
+local UNKNOWN_LEG_HOURS = 3 / 60
+
 local MAX_AREAS = 4
 local MIN_ALT_SCORE = 0.3
 local TRUSTED_KILLS = 5
@@ -14,48 +15,55 @@ local MAX_VENDORS = 3
 local MAX_DROP_ZONES = 5
 local MAX_GATHER_ZONES = 5
 
--- Efficiency model (estimates): how often a spawn comes back and how many kills or nodes one player
--- can realistically clear per hour, including running between spawns. Elites take much longer.
-local RESPAWN = { drop = 120, gather = 300 }
-local CLEAR_CAP = { drop = 150, gather = 60 }
-local ELITE_CAP = 40
-local ROUTE_POINTS = 14
+-- Efficiency model estimates: respawn timers (sec) and hourly clear caps for a solo player.
+local RESPAWN_SECONDS = { drop = 120, gather = 300 }
+local CLEAR_CAP_PER_HOUR = { drop = 150, gather = 60 }
+local ELITE_CAP_PER_HOUR = 40
+local MAX_ROUTE_POINTS = 14
 
--- The size of an area is not chosen by the player: cluster() works it out from how far apart the spawn points
--- are (autoRadius). A function can still be given a radius to force one; TYPICAL_RADIUS is only used where a
--- distance is needed before any spawn points are known (merging and folding the stops of a farm plan).
 Planner.TYPICAL_RADIUS = 0.06
-local MIN_RADIUS, MAX_RADIUS = 0.035, 0.10
-local SHAPE_POINTS = 60
+local MIN_RADIUS = 0.035
+local MAX_RADIUS = 0.10
+local MAX_SHAPE_POINTS = 60
 
-local function cellKey(cx, cy) return cx * 4096 + cy end
+local function makeCellKey(cellX, cellY)
+  return cellX * 4096 + cellY
+end
 
-local function buildGrid(points, cell)
+local function buildSpatialGrid(points, cellSize)
   local grid = {}
-  for _, p in ipairs(points) do
-    p.cx, p.cy = math.floor(p.sx / cell), math.floor(p.sy / cell)
-    local k = cellKey(p.cx, p.cy)
-    local bucket = grid[k]
-    if not bucket then bucket = {}; grid[k] = bucket end
-    bucket[#bucket + 1] = p
+  for _, point in ipairs(points) do
+    point.cx = math.floor(point.sx / cellSize)
+    point.cy = math.floor(point.sy / cellSize)
+    local key = makeCellKey(point.cx, point.cy)
+    local bucket = grid[key]
+    if not bucket then
+      bucket = {}
+      grid[key] = bucket
+    end
+    bucket[#bucket + 1] = point
   end
   return grid
 end
 
--- Calls fn(point) for every alive point within `r` (scaled units) of (sx, sy).
-local function eachNear(grid, cell, sx, sy, r, fn)
-  local cx, cy = math.floor(sx / cell), math.floor(sy / cell)
-  local span = math.ceil(r / cell)
-  local r2 = r * r
-  for ix = cx - span, cx + span do
-    for iy = cy - span, cy + span do
-      local bucket = grid[cellKey(ix, iy)]
+-- Calls visitor(point) for every alive point within radius (scaled units) of (centerX, centerY).
+local function forEachNear(grid, cellSize, centerX, centerY, radius, visitor)
+  local minCx = math.floor(centerX / cellSize)
+  local minCy = math.floor(centerY / cellSize)
+  local span = math.ceil(radius / cellSize)
+  local radiusSq = radius * radius
+
+  for ix = minCx - span, minCx + span do
+    for iy = minCy - span, minCy + span do
+      local bucket = grid[makeCellKey(ix, iy)]
       if bucket then
         for i = 1, #bucket do
-          local p = bucket[i]
-          if p.alive then
-            local dx, dy = p.sx - sx, p.sy - sy
-            if dx * dx + dy * dy <= r2 then fn(p) end
+          local point = bucket[i]
+          if point.alive then
+            local dx, dy = point.sx - centerX, point.sy - centerY
+            if dx * dx + dy * dy <= radiusSq then
+              visitor(point)
+            end
           end
         end
       end
@@ -63,185 +71,245 @@ local function eachNear(grid, cell, sx, sy, r, fn)
   end
 end
 
-local function sortedKeys(t)
+local function getSortedKeys(tbl)
   local keys = {}
-  for k in pairs(t) do keys[#keys + 1] = k end
+  for key in pairs(tbl) do keys[#keys + 1] = key end
   table.sort(keys)
   return keys
 end
 
--- A walking loop through the spawns of an area: spawns are thinned out so no two stops are closer than
--- a quarter of the radius, then ordered nearest-neighbour starting at `start`. Returns { {x=, y=}, ... }.
-local function buildRoute(members, start, radius)
-  local kept, minD2 = {}, (radius / 4) ^ 2
-  for _, p in ipairs(members) do
-    local ok = true
-    for _, k in ipairs(kept) do
-      local dx, dy = p.sx - k.sx, p.sy - k.sy
-      if dx * dx + dy * dy < minD2 then ok = false break end
+local function shallowCopyArea(area)
+  local copy = {}
+  for key, value in pairs(area) do copy[key] = value end
+  return copy
+end
+
+-- Builds a nearest-neighbour walking loop through thinned spawn points.
+local function buildRoute(members, startPoint, radius)
+  local kept = {}
+  local minDistSq = (radius / 4) ^ 2
+
+  for _, point in ipairs(members) do
+    local isFarEnough = true
+    for _, existing in ipairs(kept) do
+      local dx, dy = point.sx - existing.sx, point.sy - existing.sy
+      if dx * dx + dy * dy < minDistSq then
+        isFarEnough = false
+        break
+      end
     end
-    if ok then kept[#kept + 1] = p end
+    if isFarEnough then kept[#kept + 1] = point end
   end
-  if #kept > ROUTE_POINTS then
+
+  if #kept > MAX_ROUTE_POINTS then
     table.sort(kept, function(a, b) return a.w > b.w end)
-    for i = #kept, ROUTE_POINTS + 1, -1 do kept[i] = nil end
+    for i = #kept, MAX_ROUTE_POINTS + 1, -1 do kept[i] = nil end
   end
-  local route, cur = {}, start
-  local left = {}
-  for _, p in ipairs(kept) do if p ~= start then left[#left + 1] = p end end
-  route[1] = { x = start.x, y = start.y }
-  while #left > 0 do
-    local bi, bd = 1, math.huge
-    for i, p in ipairs(left) do
-      local dx, dy = p.sx - cur.sx, p.sy - cur.sy
-      local d = dx * dx + dy * dy
-      if d < bd then bi, bd = i, d end
+
+  local route = { { x = startPoint.x, y = startPoint.y } }
+  local remaining = {}
+  for _, point in ipairs(kept) do
+    if point ~= startPoint then remaining[#remaining + 1] = point end
+  end
+
+  local current = startPoint
+  while #remaining > 0 do
+    local bestIndex, bestDistSq = 1, math.huge
+    for i, point in ipairs(remaining) do
+      local dx, dy = point.sx - current.sx, point.sy - current.sy
+      local distSq = dx * dx + dy * dy
+      if distSq < bestDistSq then
+        bestIndex, bestDistSq = i, distSq
+      end
     end
-    cur = table.remove(left, bi)
-    route[#route + 1] = { x = cur.x, y = cur.y }
+    current = table.remove(remaining, bestIndex)
+    route[#route + 1] = { x = current.x, y = current.y }
   end
   return route
 end
 
--- The outline of an area on the map: a spot for each spawn point, thinned out, so the area has the shape of its
--- spawns instead of a circle. r is the radius of a spot (map-height fraction, like the radius of an area).
+-- Computes thinned spawn spots so the map draws an organic cloud shape instead of a circle.
 local function buildShape(members, radius)
-  local r = math.max(radius * 0.35, 0.02)
-  local kept, minD2 = {}, (r * 0.6) ^ 2
-  for _, p in ipairs(members) do
-    if #kept >= SHAPE_POINTS then break end
-    local ok = true
-    for _, k in ipairs(kept) do
-      local dx, dy = (p.x - k.x) * ASPECT, p.y - k.y
-      if dx * dx + dy * dy < minD2 then ok = false break end
+  local spotRadius = math.max(radius * 0.35, 0.02)
+  local minDistSq = (spotRadius * 0.6) ^ 2
+  local kept = {}
+
+  for _, point in ipairs(members) do
+    if #kept >= MAX_SHAPE_POINTS then break end
+    local isFarEnough = true
+    for _, existing in ipairs(kept) do
+      local dx, dy = (point.x - existing.x) * ZONE_ASPECT_RATIO, point.y - existing.y
+      if dx * dx + dy * dy < minDistSq then
+        isFarEnough = false
+        break
+      end
     end
-    if ok then kept[#kept + 1] = { x = p.x, y = p.y } end
+    if isFarEnough then
+      kept[#kept + 1] = { x = point.x, y = point.y }
+    end
   end
-  return { r = r, pts = kept }
+  return { r = spotRadius, pts = kept }
 end
 
-local function describeArea(grid, cell, cx, cy, radius, npcInfo, mapId, gather)
-  local members, perNpc = {}, {}
-  local score, elites = 0, 0
-  eachNear(grid, cell, cx, cy, radius, function(p)
-    members[#members + 1] = p
-    score = score + p.w
-    perNpc[p.npc] = (perNpc[p.npc] or 0) + 1
-    if npcInfo[p.npc].elite then elites = elites + 1 end
+local function buildAreaDescriptor(grid, cellSize, centerX, centerY, radius, npcInfo, mapId, isGather)
+  local members, countsByNpc = {}, {}
+  local totalScore, eliteCount = 0, 0
+
+  forEachNear(grid, cellSize, centerX, centerY, radius, function(point)
+    members[#members + 1] = point
+    totalScore = totalScore + point.w
+    countsByNpc[point.npc] = (countsByNpc[point.npc] or 0) + 1
+    if npcInfo[point.npc].elite then
+      eliteCount = eliteCount + 1
+    end
   end)
   if #members == 0 then return nil end
 
-  local npcs, trusted, hasDatabase = {}, false, false
-  for npc, count in pairs(perNpc) do
-    local info = npcInfo[npc]
+  local npcs, isTrusted, hasDatabase = {}, false, false
+  for npcKey, count in pairs(countsByNpc) do
+    local info = npcInfo[npcKey]
     npcs[#npcs + 1] = {
-      id = info.id or npc, name = info.name, p = info.p, hits = info.hits, kills = info.kills, basis = info.basis,
-      level = info.level, lmin = info.lmin, lmax = info.lmax, ctype = info.ctype, caster = info.caster, ranged = info.ranged, elite = info.elite,
-      count = count, contrib = count * info.p, label = info.label,
+      id = info.id or npcKey,
+      name = info.name,
+      p = info.p,
+      hits = info.hits,
+      kills = info.kills,
+      basis = info.basis,
+      level = info.level,
+      lmin = info.lmin,
+      lmax = info.lmax,
+      ctype = info.ctype,
+      caster = info.caster,
+      ranged = info.ranged,
+      elite = info.elite,
+      count = count,
+      contrib = count * info.p,
+      label = info.label,
     }
-    if info.kills >= TRUSTED_KILLS then trusted = true end
+    if info.kills >= TRUSTED_KILLS then isTrusted = true end
     if info.basis == "database" then hasDatabase = true end
   end
+
   table.sort(npcs, function(a, b)
     if a.contrib ~= b.contrib then return a.contrib > b.contrib end
     return a.id < b.id
   end)
 
-  -- Navigate to an actual spawn near the centre rather than to the (possibly unwalkable) centroid.
-  local target, best = members[1], math.huge
-  for _, p in ipairs(members) do
-    local dx, dy = p.sx - cx, p.sy - cy
-    local d = dx * dx + dy * dy
-    if d < best then target, best = p, d end
+  -- Pick an actual spawn nearest the centroid so navigation never targets unwalkable terrain.
+  local targetPoint, bestDistSq = members[1], math.huge
+  for _, point in ipairs(members) do
+    local dx, dy = point.sx - centerX, point.sy - centerY
+    local distSq = dx * dx + dy * dy
+    if distSq < bestDistSq then
+      targetPoint, bestDistSq = point, distSq
+    end
   end
 
-  local kind = gather and "gather" or "drop"
-  local eliteShare = elites / #members
-  local cap = CLEAR_CAP[kind] * (1 - eliteShare) + ELITE_CAP * eliteShare
-  local killsPerHour = math.min(#members * 3600 / RESPAWN[kind], cap)
-  local chance = score / #members
+  local kind = isGather and "gather" or "drop"
+  local eliteShare = eliteCount / #members
+  local clearCap = CLEAR_CAP_PER_HOUR[kind] * (1 - eliteShare) + ELITE_CAP_PER_HOUR * eliteShare
+  local killsPerHour = math.min(#members * 3600 / RESPAWN_SECONDS[kind], clearCap)
+  local avgChance = totalScore / #members
 
   return {
     mapId = mapId,
-    x = cx / ASPECT, y = cy,
-    rx = radius / ASPECT, ry = radius,
-    tx = target.x, ty = target.y,
-    score = score,
+    x = centerX / ZONE_ASPECT_RATIO,
+    y = centerY,
+    rx = radius / ZONE_ASPECT_RATIO,
+    ry = radius,
+    tx = targetPoint.x,
+    ty = targetPoint.y,
+    score = totalScore,
     spawns = #members,
-    chance = chance,
+    chance = avgChance,
     killsPerHour = killsPerHour,
-    perHour = killsPerHour * chance,
-    -- spawns per 1% of the map's width x height, to compare how tightly packed areas are
-    density = #members / (math.pi * (radius / ASPECT) * radius * 10000),
+    perHour = killsPerHour * avgChance,
+    density = #members / (math.pi * (radius / ZONE_ASPECT_RATIO) * radius * 10000),
     eliteShare = eliteShare,
-    route = buildRoute(members, target, radius),
+    route = buildRoute(members, targetPoint, radius),
     shape = buildShape(members, radius),
     npcs = npcs,
-    trusted = trusted,
+    trusted = isTrusted,
     hasDatabase = hasDatabase,
   }
 end
 
--- Area radius from the spawn points: four times the typical distance from a point to its nearest neighbour, so a
--- tightly packed mob camp gets a small area and widely scattered spawns a big one (kept between MIN and MAX_RADIUS).
-local function autoRadius(points)
-  local n = #points
-  if n < 2 then return MIN_RADIUS end
-  local step = math.max(1, math.floor(n / 150))
-  local nearest = {}
-  for i = 1, n, step do
-    local p, best = points[i], math.huge
-    for j = 1, n do
+-- Computes cluster radius from median nearest-neighbour spacing so dense camps get tight outlines.
+local function computeAutoRadius(points)
+  local count = #points
+  if count < 2 then return MIN_RADIUS end
+
+  local sampleStep = math.max(1, math.floor(count / 150))
+  local nearestDistances = {}
+  for i = 1, count, sampleStep do
+    local point = points[i]
+    local bestDistSq = math.huge
+    for j = 1, count do
       if j ~= i then
-        local dx, dy = p.sx - points[j].sx, p.sy - points[j].sy
-        local d = dx * dx + dy * dy
-        if d > 0 and d < best then best = d end
+        local dx, dy = point.sx - points[j].sx, point.sy - points[j].sy
+        local distSq = dx * dx + dy * dy
+        if distSq > 0 and distSq < bestDistSq then
+          bestDistSq = distSq
+        end
       end
     end
-    if best < math.huge then nearest[#nearest + 1] = math.sqrt(best) end
+    if bestDistSq < math.huge then
+      nearestDistances[#nearestDistances + 1] = math.sqrt(bestDistSq)
+    end
     FP.Jobs.Yield()
   end
-  if #nearest == 0 then return MIN_RADIUS end
-  table.sort(nearest)
-  return math.min(MAX_RADIUS, math.max(MIN_RADIUS, nearest[math.ceil(#nearest / 2)] * 4))
+
+  if #nearestDistances == 0 then return MIN_RADIUS end
+  table.sort(nearestDistances)
+  local median = nearestDistances[math.ceil(#nearestDistances / 2)]
+  return math.min(MAX_RADIUS, math.max(MIN_RADIUS, median * 4))
 end
 
--- Greedy search for up to MAX_AREAS non-overlapping circles holding the largest total weight of points.
-local function cluster(points, npcInfo, radius, mapId, gather)
-  radius = radius or autoRadius(points)
+local function clusterPoints(points, npcInfo, radius, mapId, isGather)
+  radius = radius or computeAutoRadius(points)
   local areas = {}
-  local cell = radius
-  local grid = buildGrid(points, cell)
+  local grid = buildSpatialGrid(points, radius)
 
   for n = 1, MAX_AREAS do
-    local best, bestScore = nil, 0
-    for _, p in ipairs(points) do
-      if p.alive then
-        local s = 0
-        eachNear(grid, cell, p.sx, p.sy, radius, function(q) s = s + q.w end)
-        if s > bestScore then best, bestScore = p, s end
+    local bestSeed, bestScore = nil, 0
+    for _, point in ipairs(points) do
+      if point.alive then
+        local score = 0
+        forEachNear(grid, radius, point.sx, point.sy, radius, function(neighbor)
+          score = score + neighbor.w
+        end)
+        if score > bestScore then
+          bestSeed, bestScore = point, score
+        end
       end
       FP.Jobs.Yield()
     end
-    if not best then break end
+
+    if not bestSeed then break end
     if n > 1 and bestScore < areas[1].score * MIN_ALT_SCORE then break end
 
-    local cx, cy = best.sx, best.sy
+    local centerX, centerY = bestSeed.sx, bestSeed.sy
     for _ = 1, 2 do
-      local sw, sx, sy = 0, 0, 0
-      eachNear(grid, cell, cx, cy, radius, function(q)
-        sw = sw + q.w; sx = sx + q.sx * q.w; sy = sy + q.sy * q.w
+      local sumWeight, sumX, sumY = 0, 0, 0
+      forEachNear(grid, radius, centerX, centerY, radius, function(neighbor)
+        sumWeight = sumWeight + neighbor.w
+        sumX = sumX + neighbor.sx * neighbor.w
+        sumY = sumY + neighbor.sy * neighbor.w
       end)
-      if sw > 0 then cx, cy = sx / sw, sy / sw end
+      if sumWeight > 0 then
+        centerX, centerY = sumX / sumWeight, sumY / sumWeight
+      end
     end
 
-    local area = describeArea(grid, cell, cx, cy, radius, npcInfo, mapId, gather)
+    local area = buildAreaDescriptor(grid, radius, centerX, centerY, radius, npcInfo, mapId, isGather)
     if not area then break end
     areas[#areas + 1] = area
 
-    eachNear(grid, cell, cx, cy, radius * 2, function(q) q.alive = false end)
+    forEachNear(grid, radius, centerX, centerY, radius * 2, function(neighbor)
+      neighbor.alive = false
+    end)
   end
-  -- best first: the estimated items per hour decides, not just the raw density
+
   table.sort(areas, function(a, b)
     if a.perHour ~= b.perHour then return a.perHour > b.perHour end
     return a.score > b.score
@@ -249,231 +317,286 @@ local function cluster(points, npcInfo, radius, mapId, gather)
   return areas
 end
 
--- Finds up to MAX_AREAS non-overlapping circular areas where the most expected drops of
--- `itemId` are packed together (sum of per-kill chances of every spawn point in the circle).
-local function findUncached(mapId, itemId, radius, filter)
+local function findDropsUncached(mapId, itemId, radius, filter)
   local Data = FP.Data
   local spawns = Data.GetSpawns(mapId)
   local npcInfo, points = {}, {}
 
-  for _, npc in ipairs(sortedKeys(spawns)) do
+  for _, npcId in ipairs(getSortedKeys(spawns)) do
     FP.Jobs.Yield()
-    if Data.NpcDrops(npc, itemId) and Data.PassesFilter(npc, filter) then
-      local p, hits, kills, basis = Data.GetRate(npc, itemId)
-      local mob = Data.GetMobInfo(npc)
-      npcInfo[npc] = {
-        name = Data.GetNpcName(npc), p = p, hits = hits, kills = kills, basis = basis,
-        level = mob.level, lmin = mob.lmin, lmax = mob.lmax, ctype = mob.ctype, caster = mob.caster, ranged = mob.ranged, elite = mob.elite,
+    if Data.NpcDrops(npcId, itemId) and Data.PassesFilter(npcId, filter) then
+      local rate, hits, kills, basis = Data.GetRate(npcId, itemId)
+      local mob = Data.GetMobInfo(npcId)
+      npcInfo[npcId] = {
+        name = Data.GetNpcName(npcId),
+        p = rate,
+        hits = hits,
+        kills = kills,
+        basis = basis,
+        level = mob.level,
+        lmin = mob.lmin,
+        lmax = mob.lmax,
+        ctype = mob.ctype,
+        caster = mob.caster,
+        ranged = mob.ranged,
+        elite = mob.elite,
       }
-      for _, pt in ipairs(spawns[npc]) do
-        points[#points + 1] = { x = pt.x, y = pt.y, sx = pt.x * ASPECT, sy = pt.y, w = p, npc = npc, alive = true }
+      for _, pt in ipairs(spawns[npcId]) do
+        points[#points + 1] = {
+          x = pt.x, y = pt.y, sx = pt.x * ZONE_ASPECT_RATIO, sy = pt.y, w = rate, npc = npcId, alive = true,
+        }
       end
     end
   end
 
-  local result = { areas = {}, points = #points, mobs = 0 }
-  for _ in pairs(npcInfo) do result.mobs = result.mobs + 1 end
-  if #points == 0 then return result end
+  local mobCount = 0
+  for _ in pairs(npcInfo) do mobCount = mobCount + 1 end
+  if #points == 0 then
+    return { areas = {}, points = 0, mobs = mobCount }
+  end
 
-  result.areas = cluster(points, npcInfo, radius, mapId)
-  return result
+  return {
+    areas = clusterPoints(points, npcInfo, radius, mapId, false),
+    points = #points,
+    mobs = mobCount,
+  }
 end
 
-local findCache, findVersion = {}, -1
+local findCache, findCacheVersion = {}, -1
 
--- Results are cached until the underlying data changes (the areas are shared: copy before changing them).
 function Planner.Find(mapId, itemId, radius, filter)
   local Data = FP.Data
-  if findVersion ~= Data.cacheVersion then findCache, findVersion = {}, Data.cacheVersion end
-  local key = mapId .. "|" .. itemId .. "|" .. (radius or "auto") .. "|" .. Data.FilterKey(filter)
-  local r = findCache[key]
-  if not r then
-    r = findUncached(mapId, itemId, radius, filter)
-    findCache[key] = r
+  if findCacheVersion ~= Data.cacheVersion then
+    findCache, findCacheVersion = {}, Data.cacheVersion
   end
-  return r
+  local cacheKey = mapId .. "|" .. itemId .. "|" .. (radius or "auto") .. "|" .. Data.FilterKey(filter)
+  local cached = findCache[cacheKey]
+  if not cached then
+    cached = findDropsUncached(mapId, itemId, radius, filter)
+    findCache[cacheKey] = cached
+  end
+  return cached
 end
 
--- Where to gather the item in one zone (herb and ore nodes, skinnable beasts). Mob filters do not apply
--- to nodes, so a type or style filter hides them; a level filter only affects skinned beasts.
 function Planner.FindGather(mapId, itemId, radius, filter)
   local Data = FP.Data
-  local result = { areas = {}, points = 0, sources = 0 }
-  if not FP.Gather or (filter and (filter.type or filter.style)) then return result end
+  if not FP.Gather or (filter and (filter.type or filter.style)) then
+    return { areas = {}, points = 0, sources = 0 }
+  end
 
-  local points, info = {}, {}
-  for _, src in ipairs(FP.Gather.Sources(mapId, itemId)) do
-    if src.kind == "skin" then
-      local mob = Data.GetMobInfo(src.npc)
-      if Data.PassesFilter(src.npc, filter and { minLevel = filter.minLevel, maxLevel = filter.maxLevel, noElite = filter.noElite }) then
-        info[src.key] = { name = src.name, p = src.w, hits = 0, kills = 0, level = mob.level, lmin = mob.lmin, lmax = mob.lmax,
-          elite = mob.elite, label = "skin", id = src.npc, ctype = mob.ctype, caster = mob.caster, ranged = mob.ranged }
+  local points, infoByKey = {}, {}
+  for _, source in ipairs(FP.Gather.Sources(mapId, itemId)) do
+    if source.kind == "skin" then
+      local mob = Data.GetMobInfo(source.npc)
+      local skinFilter = filter and { minLevel = filter.minLevel, maxLevel = filter.maxLevel, noElite = filter.noElite }
+      if Data.PassesFilter(source.npc, skinFilter) then
+        infoByKey[source.key] = {
+          name = source.name, p = source.w, hits = 0, kills = 0, level = mob.level, lmin = mob.lmin, lmax = mob.lmax,
+          elite = mob.elite, label = "skin", id = source.npc, ctype = mob.ctype, caster = mob.caster, ranged = mob.ranged,
+        }
       end
     else
-      info[src.key] = { name = src.name, p = src.w, hits = 0, kills = 0, label = src.kind }
+      infoByKey[source.key] = { name = source.name, p = source.w, hits = 0, kills = 0, label = source.kind }
     end
-    if info[src.key] then
-      for _, pt in ipairs(src.pins) do
-        points[#points + 1] = { x = pt.x, y = pt.y, sx = pt.x * ASPECT, sy = pt.y, w = src.w, npc = src.key, alive = true }
+
+    if infoByKey[source.key] then
+      for _, pin in ipairs(source.pins) do
+        points[#points + 1] = {
+          x = pin.x, y = pin.y, sx = pin.x * ZONE_ASPECT_RATIO, sy = pin.y, w = source.w, npc = source.key, alive = true,
+        }
       end
     end
   end
-  result.points = #points
-  for _ in pairs(info) do result.sources = result.sources + 1 end
-  if #points == 0 then return result end
 
-  result.areas = cluster(points, info, radius, mapId, true)
-  for _, a in ipairs(result.areas) do a.kind = "gather" end
-  return result
+  local sourceCount = 0
+  for _ in pairs(infoByKey) do sourceCount = sourceCount + 1 end
+  if #points == 0 then
+    return { areas = {}, points = 0, sources = sourceCount }
+  end
+
+  local areas = clusterPoints(points, infoByKey, radius, mapId, true)
+  for _, area in ipairs(areas) do area.kind = "gather" end
+  return { areas = areas, points = #points, sources = sourceCount }
 end
 
-local function copyArea(a)
-  local c = {}
-  for k, v in pairs(a) do c[k] = v end
-  return c
-end
-
-local function vendorAreas(itemId)
+local function buildVendorAreas(itemId)
   local areas = {}
   local vendors = FP.Vendors and FP.Vendors.Nearest(itemId, MAX_VENDORS) or {}
-  for _, r in ipairs(vendors) do
-    local p = r.pin
+  for _, entry in ipairs(vendors) do
+    local pin = entry.pin
     areas[#areas + 1] = {
-      kind = "vendor", mapId = p.m, x = p.x, y = p.y, rx = 0.015, ry = 0.022, tx = p.x, ty = p.y,
-      vendor = r.npc, distance = r.distance, label = r.npc.name, status = r.status, count = r.count, limited = r.limited,
+      kind = "vendor",
+      mapId = pin.m,
+      x = pin.x,
+      y = pin.y,
+      rx = 0.015,
+      ry = 0.022,
+      tx = pin.x,
+      ty = pin.y,
+      vendor = entry.npc,
+      distance = entry.distance,
+      label = entry.npc.name,
+      status = entry.status,
+      count = entry.count,
+      limited = entry.limited,
     }
   end
   return areas
 end
 
--- Everywhere the item can be had: the nearest vendors that sell it plus the best drop area and the best
--- gathering area of the strongest zones. Every entry is an area with its own mapId, kind and label.
--- Long loops yield, so run it through Planner.FindAnywhereAsync to keep the game responsive.
 function Planner.FindAnywhere(itemId, radius, filter)
   local Data = FP.Data
-  local J = FP.Jobs
-  local areas = vendorAreas(itemId)
-  local nVendors = #areas
+  local Jobs = FP.Jobs
+  local areas = buildVendorAreas(itemId)
+  local vendorCount = #areas
 
-  local drops = {}
-  for _, z in ipairs(Data.GetZones()) do
-    local top = Planner.Find(z.id, itemId, radius, filter).areas[1]
+  local dropAreas = {}
+  for _, zone in ipairs(Data.GetZones()) do
+    local top = Planner.Find(zone.id, itemId, radius, filter).areas[1]
     if top then
-      local a = copyArea(top)
-      a.kind, a.zoneName = "drop", z.name
-      a.label = string.format(a.chance < 0.1 and "%s %.1f%%" or "%s %.0f%%", z.name, a.chance * 100)
-      a.btn = string.format("D: %s ~%.0f/h", a.label, a.perHour)
-      drops[#drops + 1] = a
+      local area = shallowCopyArea(top)
+      area.kind = "drop"
+      area.zoneName = zone.name
+      area.label = string.format(area.chance < 0.1 and "%s %.1f%%" or "%s %.0f%%", zone.name, area.chance * 100)
+      area.btn = string.format("D: %s ~%.0f/h", area.label, area.perHour)
+      dropAreas[#dropAreas + 1] = area
     end
-    J.Yield()
+    Jobs.Yield()
   end
-  table.sort(drops, function(a, b)
-    if a.perHour ~= b.perHour then return a.perHour > b.perHour end
-    return a.mapId < b.mapId
-  end)
-  for i = 1, math.min(#drops, MAX_DROP_ZONES) do areas[#areas + 1] = drops[i] end
 
-  local gather = {}
-  if FP.Gather then
-    for _, m in ipairs(FP.Gather.Maps(itemId)) do
-      local a = Planner.FindGather(m, itemId, radius, filter).areas[1]
-      if a then
-        a.zoneName = Data.ZoneName(m) or ("map " .. m)
-        a.label = a.zoneName
-        a.btn = string.format("G: %s ~%.0f/h", a.zoneName, a.perHour)
-        gather[#gather + 1] = a
-      end
-      J.Yield()
-    end
-  end
-  table.sort(gather, function(a, b)
+  table.sort(dropAreas, function(a, b)
     if a.perHour ~= b.perHour then return a.perHour > b.perHour end
     return a.mapId < b.mapId
   end)
-  for i = 1, math.min(#gather, MAX_GATHER_ZONES) do areas[#areas + 1] = gather[i] end
-  return { areas = areas, vendors = nVendors, drops = math.min(#drops, MAX_DROP_ZONES),
-    gathers = math.min(#gather, MAX_GATHER_ZONES) }
+  for i = 1, math.min(#dropAreas, MAX_DROP_ZONES) do
+    areas[#areas + 1] = dropAreas[i]
+  end
+
+  local gatherAreas = {}
+  if FP.Gather then
+    for _, mapId in ipairs(FP.Gather.Maps(itemId)) do
+      local top = Planner.FindGather(mapId, itemId, radius, filter).areas[1]
+      if top then
+        top.zoneName = Data.ZoneName(mapId) or ("map " .. mapId)
+        top.label = top.zoneName
+        top.btn = string.format("G: %s ~%.0f/h", top.zoneName, top.perHour)
+        gatherAreas[#gatherAreas + 1] = top
+      end
+      Jobs.Yield()
+    end
+  end
+
+  table.sort(gatherAreas, function(a, b)
+    if a.perHour ~= b.perHour then return a.perHour > b.perHour end
+    return a.mapId < b.mapId
+  end)
+  for i = 1, math.min(#gatherAreas, MAX_GATHER_ZONES) do
+    areas[#areas + 1] = gatherAreas[i]
+  end
+
+  return {
+    areas = areas,
+    vendors = vendorCount,
+    drops = math.min(#dropAreas, MAX_DROP_ZONES),
+    gathers = math.min(#gatherAreas, MAX_GATHER_ZONES),
+  }
 end
 
--- Shows the vendors at once, then the full result when the time-sliced search is done.
--- Returns a handle; Jobs.Cancel(handle) drops a search that is no longer wanted.
 function Planner.FindAnywhereAsync(itemId, radius, filter, onUpdate)
-  local areas = vendorAreas(itemId)
-  onUpdate({ areas = areas, vendors = #areas, drops = 0, gathers = 0, pending = true })
+  local vendorOnly = buildVendorAreas(itemId)
+  onUpdate({ areas = vendorOnly, vendors = #vendorOnly, drops = 0, gathers = 0, pending = true })
   local handle
   handle = FP.Jobs.Run(function()
-    local res = Planner.FindAnywhere(itemId, radius, filter)
-    if not handle.cancelled then onUpdate(res) end
+    local result = Planner.FindAnywhere(itemId, radius, filter)
+    if not handle.cancelled then onUpdate(result) end
   end, "Searching the whole world...")
   return handle
 end
 
--- Everything for one zone: its best drop areas, gathering areas and the vendors that stand in it.
 function Planner.FindInZone(mapId, itemId, radius, filter)
   local drops = Planner.Find(mapId, itemId, radius, filter)
-  local gather = Planner.FindGather(mapId, itemId, radius, filter)
+  local gathers = Planner.FindGather(mapId, itemId, radius, filter)
   local areas = {}
+
   for i, top in ipairs(drops.areas) do
-    local a = copyArea(top)
-    a.kind, a.btn = "drop", string.format("Drop #%d ~%.0f/h", i, a.perHour)
-    areas[#areas + 1] = a
+    local area = shallowCopyArea(top)
+    area.kind = "drop"
+    area.btn = string.format("Drop #%d ~%.0f/h", i, area.perHour)
+    areas[#areas + 1] = area
   end
-  for i, a in ipairs(gather.areas) do
-    a.btn = string.format("Gather #%d ~%.0f/h", i, a.perHour)
-    areas[#areas + 1] = a
+  for i, area in ipairs(gathers.areas) do
+    area.btn = string.format("Gather #%d ~%.0f/h", i, area.perHour)
+    areas[#areas + 1] = area
   end
-  local nv = 0
-  for _, r in ipairs(FP.Vendors and FP.Vendors.Nearest(itemId) or {}) do
-    if r.pin.m == mapId and nv < 2 then
-      nv = nv + 1
-      local p = r.pin
+
+  local vendorCount = 0
+  for _, entry in ipairs(FP.Vendors and FP.Vendors.Nearest(itemId) or {}) do
+    if entry.pin.m == mapId and vendorCount < 2 then
+      vendorCount = vendorCount + 1
+      local pin = entry.pin
       areas[#areas + 1] = {
-        kind = "vendor", mapId = p.m, x = p.x, y = p.y, rx = 0.015, ry = 0.022, tx = p.x, ty = p.y,
-        vendor = r.npc, distance = r.distance, label = r.npc.name, status = r.status, count = r.count, limited = r.limited,
+        kind = "vendor",
+        mapId = pin.m,
+        x = pin.x,
+        y = pin.y,
+        rx = 0.015,
+        ry = 0.022,
+        tx = pin.x,
+        ty = pin.y,
+        vendor = entry.npc,
+        distance = entry.distance,
+        label = entry.npc.name,
+        status = entry.status,
+        count = entry.count,
+        limited = entry.limited,
       }
     end
   end
-  return { areas = areas, vendors = nv, drops = #drops.areas, gathers = #gather.areas }
+
+  return { areas = areas, vendors = vendorCount, drops = #drops.areas, gathers = #gathers.areas }
 end
 
--- Level span of the mobs that make up most of an area's drops: lo, hi (nil when no levels are known).
 function Planner.LevelRange(area)
-  local top = area.npcs[1] and area.npcs[1].contrib or 0
-  local lo, hi
-  for _, n in ipairs(area.npcs) do
-    if n.contrib >= top * 0.25 then
-      local a, b = n.lmin or n.level, n.lmax or n.level
-      if a then
-        lo = lo and math.min(lo, a) or a
-        hi = hi and math.max(hi, b) or b
+  local topContrib = area.npcs[1] and area.npcs[1].contrib or 0
+  local minLevel, maxLevel
+  for _, npc in ipairs(area.npcs) do
+    if npc.contrib >= topContrib * 0.25 then
+      local lo, hi = npc.lmin or npc.level, npc.lmax or npc.level
+      if lo then
+        minLevel = minLevel and math.min(minLevel, lo) or lo
+        maxLevel = maxLevel and math.max(maxLevel, hi) or hi
       end
     end
   end
-  return lo, hi
+  return minLevel, maxLevel
 end
 
-local suggestCache = {}
+local suggestionCache = {}
 
--- The zone with the best drop chance for the item, ignoring mob filters:
--- { zone, area, lo, hi } or nil when no mob with known spawns drops it.
 function Planner.Suggest(itemId, radius)
-  local Data = FP.Data
-  local key = itemId .. "#" .. (radius or "auto")
-  if suggestCache[key] ~= nil then return suggestCache[key] or nil end
+  local cacheKey = itemId .. "#" .. (radius or "auto")
+  if suggestionCache[cacheKey] ~= nil then
+    return suggestionCache[cacheKey] or nil
+  end
+
   local best
-  for _, z in ipairs(Data.GetZones()) do
-    local a = Planner.Find(z.id, itemId, radius).areas[1]
-    if a and (not best or a.perHour > best.area.perHour) then best = { zone = z, area = a } end
+  for _, zone in ipairs(FP.Data.GetZones()) do
+    local area = Planner.Find(zone.id, itemId, radius).areas[1]
+    if area and (not best or area.perHour > best.area.perHour) then
+      best = { zone = zone, area = area }
+    end
     FP.Jobs.Yield()
   end
-  if best then best.lo, best.hi = Planner.LevelRange(best.area) end
-  suggestCache[key] = best or false
+
+  if best then
+    best.lo, best.hi = Planner.LevelRange(best.area)
+  end
+  suggestionCache[cacheKey] = best or false
   return best
 end
 
--- The cached suggestion: a table, false (nothing found) or nil (not computed yet).
 function Planner.SuggestCached(itemId, radius)
-  return suggestCache[itemId .. "#" .. (radius or "auto")]
+  return suggestionCache[itemId .. "#" .. (radius or "auto")]
 end
 
 function Planner.SuggestAsync(itemId, radius, onDone)
@@ -486,11 +609,9 @@ function Planner.SuggestAsync(itemId, radius, onDone)
 end
 
 function Planner.ResetSuggestions()
-  suggestCache = {}
+  suggestionCache = {}
 end
 
--- How dangerous a mob is for the player, as a colour band: green (3+ levels lower), yellow (2 lower to the same
--- level), orange (1 to 3 higher) and red (anything above). nil when a level is unknown.
 function Planner.LevelBand(mobLevel, playerLevel)
   if not mobLevel or not playerLevel then return nil end
   local diff = mobLevel - playerLevel
@@ -500,76 +621,74 @@ function Planner.LevelBand(mobLevel, playerLevel)
   return "red"
 end
 
--- The mob level range (min, max) of a difficulty band for a player level; the inverse of LevelBand.
 function Planner.BandRange(band, playerLevel)
-  local p = playerLevel
-  if band == "green" then return 1, math.max(1, p - 3) end
-  if band == "yellow" then return math.max(1, p - 2), p end
-  if band == "orange" then return p + 1, p + 3 end
-  return p + 4, p + 10
+  if band == "green" then return 1, math.max(1, playerLevel - 3) end
+  if band == "yellow" then return math.max(1, playerLevel - 2), playerLevel end
+  if band == "orange" then return playerLevel + 1, playerLevel + 3 end
+  return playerLevel + 4, playerLevel + 10
 end
 
 local BAND_RANK = { green = 1, yellow = 2, orange = 3, red = 4 }
 
--- The band of a mob entry of an area (uses the middle of its level span).
 function Planner.NpcBand(npc, playerLevel)
-  local lv = npc.level
-  if not lv and npc.lmin and npc.lmax then lv = (npc.lmin + npc.lmax) / 2 end
-  return Planner.LevelBand(lv, playerLevel)
+  local level = npc.level
+  if not level and npc.lmin and npc.lmax then
+    level = (npc.lmin + npc.lmax) / 2
+  end
+  return Planner.LevelBand(level, playerLevel)
 end
 
--- The band of the mob that makes up most of an area.
 function Planner.AreaBand(area, playerLevel)
-  local top = area.npcs and area.npcs[1]
-  return top and Planner.NpcBand(top, playerLevel) or nil
+  local topNpc = area.npcs and area.npcs[1]
+  return topNpc and Planner.NpcBand(topNpc, playerLevel) or nil
 end
 
--- Sort order for the best XP / gold rankings: green areas first, then by the rate.
-local function byBandThenRate(playerLevel)
+local function compareByBandThenRate(playerLevel)
   return function(a, b)
-    local ra = BAND_RANK[Planner.AreaBand(a, playerLevel)] or 2.5
-    local rb = BAND_RANK[Planner.AreaBand(b, playerLevel)] or 2.5
-    local ga, gb = ra == 1, rb == 1
-    if ga ~= gb then return ga end
+    local rankA = BAND_RANK[Planner.AreaBand(a, playerLevel)] or 2.5
+    local rankB = BAND_RANK[Planner.AreaBand(b, playerLevel)] or 2.5
+    local isGreenA, isGreenB = (rankA == 1), (rankB == 1)
+    if isGreenA ~= isGreenB then return isGreenA end
     if a.perHour ~= b.perHour then return a.perHour > b.perHour end
     return a.mapId < b.mapId
   end
 end
 
--- Warnings for an area as short strings; playerLevel may be nil.
 function Planner.Danger(area, playerLevel)
-  local out = {}
+  local warnings = {}
   if (area.eliteShare or 0) > 0 then
-    out[#out + 1] = string.format("%.0f%% of the spawns are elites", area.eliteShare * 100)
+    warnings[#warnings + 1] = string.format("%.0f%% of the spawns are elites", area.eliteShare * 100)
   end
-  local _, hi = Planner.LevelRange(area)
-  if playerLevel and hi then
-    if hi >= playerLevel + 5 then
-      out[#out + 1] = string.format("mobs up to level %d, much higher than you (%d)", hi, playerLevel)
-    elseif hi >= playerLevel + 3 then
-      out[#out + 1] = string.format("mobs up to level %d, tough at your level (%d)", hi, playerLevel)
+  local _, maxLevel = Planner.LevelRange(area)
+  if playerLevel and maxLevel then
+    if maxLevel >= playerLevel + 5 then
+      warnings[#warnings + 1] = string.format("mobs up to level %d, much higher than you (%d)", maxLevel, playerLevel)
+    elseif maxLevel >= playerLevel + 3 then
+      warnings[#warnings + 1] = string.format("mobs up to level %d, tough at your level (%d)", maxLevel, playerLevel)
     end
   end
-  return out
+  return warnings
 end
 
--- Items per hour you actually measured for this item on this map, from saved sessions of 5+ minutes:
--- perHour, sessions, seconds (nil when there is no usable session).
 function Planner.Measured(itemId, mapId)
   local sessions = FP.DB.Get().sessions
   if not sessions then return nil end
-  local secs, count, n = 0, 0, 0
-  for _, s in ipairs(sessions) do
-    if s.itemId == itemId and s.mapId == mapId and (s.secs or 0) >= 300 then
-      secs, count, n = secs + s.secs, count + (s.target or 0), n + 1
+
+  local totalSecs, totalTarget, sessionCount = 0, 0, 0
+  for _, session in ipairs(sessions) do
+    if session.itemId == itemId and session.mapId == mapId and (session.secs or 0) >= 300 then
+      totalSecs = totalSecs + session.secs
+      totalTarget = totalTarget + (session.target or 0)
+      sessionCount = sessionCount + 1
     end
   end
-  if n == 0 then return nil end
-  return count * 3600 / secs, n, secs
+
+  if sessionCount == 0 then return nil end
+  return totalTarget * 3600 / totalSecs, sessionCount, totalSecs
 end
 
 -- ---------------------------------------------------------------------------
--- Step 3: Multi-item shopping list overlap scorer
+-- Multi-item farm list overlap planner
 -- ---------------------------------------------------------------------------
 function Planner.FindShoppingAreas(radius, filter)
   local Data = FP.Data
@@ -577,54 +696,69 @@ function Planner.FindShoppingAreas(radius, filter)
   local needs = FP.Plan and FP.Plan.Needs(true) or {}
   if #needs == 0 then return { areas = {}, items = 0 } end
 
-  local candidates, vendors, farmable, bought = {}, {}, {}, {}
+  local candidates, vendorsByItem, farmable, boughtFrom = {}, {}, {}, {}
   for _, need in ipairs(needs) do
-    local res = Planner.FindAnywhere(need.id, radius, filter)
-    -- the closest vendor that has it (vendors come nearest first, sold-out ones last): buying beats farming
-    for _, a in ipairs(res.areas) do
-      if a.kind == "vendor" and a.status ~= "out" then
-        vendors[need.id] = a
-        if not a.limited then bought[need.id] = a end
+    local result = Planner.FindAnywhere(need.id, radius, filter)
+    for _, area in ipairs(result.areas) do
+      if area.kind == "vendor" and area.status ~= "out" then
+        vendorsByItem[need.id] = area
+        if not area.limited then boughtFrom[need.id] = area end
         break
       end
     end
-    for _, a in ipairs(res.areas) do
-      if a.kind ~= "vendor" and not bought[need.id] and (a.perHour or 0) > 0 then
-        local c = copyArea(a)
-        local sources = {}
-        for i = 1, math.min(#(a.npcs or {}), 3) do sources[i] = a.npcs[i].name end
-        c.needItem = { id = need.id, name = need.name, remaining = need.remaining, target = need.target, owned = need.owned }
-        c.matchedItems = { [need.id] = need.name }
-        c.items = { {
+
+    for _, area in ipairs(result.areas) do
+      if area.kind ~= "vendor" and not boughtFrom[need.id] and (area.perHour or 0) > 0 then
+        local candidate = shallowCopyArea(area)
+        local sourceNames = {}
+        for i = 1, math.min(#(area.npcs or {}), 3) do
+          sourceNames[i] = area.npcs[i].name
+        end
+        candidate.needItem = {
           id = need.id, name = need.name, remaining = need.remaining, target = need.target, owned = need.owned,
-          perHour = a.perHour, hours = need.remaining / a.perHour, chance = a.chance, kind = a.kind, sources = sources,
+        }
+        candidate.matchedItems = { [need.id] = need.name }
+        candidate.items = { {
+          id = need.id,
+          name = need.name,
+          remaining = need.remaining,
+          target = need.target,
+          owned = need.owned,
+          perHour = area.perHour,
+          hours = need.remaining / area.perHour,
+          chance = area.chance,
+          kind = area.kind,
+          sources = sourceNames,
         } }
-        c.matchCount = 1
-        c.quotaRate = c.perHour / math.max(1, need.remaining)
-        candidates[#candidates + 1] = c
+        candidate.matchCount = 1
+        candidate.quotaRate = candidate.perHour / math.max(1, need.remaining)
+        candidates[#candidates + 1] = candidate
         farmable[need.id] = true
       end
     end
   end
 
   local merged = {}
-  local mergeDist2 = (radius * 1.5) ^ 2
-  for _, c in ipairs(candidates) do
+  local mergeDistSq = (radius * 1.5) ^ 2
+  for _, candidate in ipairs(candidates) do
     local joined = false
-    for _, m in ipairs(merged) do
-      if m.mapId == c.mapId and not m.matchedItems[c.needItem.id] then
-        local dx, dy = (m.x - c.x) * ASPECT, m.y - c.y
-        if dx * dx + dy * dy <= mergeDist2 then
-          m.matchedItems[c.needItem.id] = c.needItem.name
-          m.matchCount = m.matchCount + 1
-          m.quotaRate = m.quotaRate + c.quotaRate
-          m.perHour = m.perHour + c.perHour
-          m.items[#m.items + 1] = c.items[1]
-          local known = {}
-          for _, n in ipairs(m.npcs or {}) do known[n.id] = true end
-          m.npcs = m.npcs or {}
-          for _, n in ipairs(c.npcs or {}) do
-            if not known[n.id] then m.npcs[#m.npcs + 1] = n end
+    for _, existing in ipairs(merged) do
+      if existing.mapId == candidate.mapId and not existing.matchedItems[candidate.needItem.id] then
+        local dx, dy = (existing.x - candidate.x) * ZONE_ASPECT_RATIO, existing.y - candidate.y
+        if dx * dx + dy * dy <= mergeDistSq then
+          existing.matchedItems[candidate.needItem.id] = candidate.needItem.name
+          existing.matchCount = existing.matchCount + 1
+          existing.quotaRate = existing.quotaRate + candidate.quotaRate
+          existing.perHour = existing.perHour + candidate.perHour
+          existing.items[#existing.items + 1] = candidate.items[1]
+
+          local knownNpcs = {}
+          existing.npcs = existing.npcs or {}
+          for _, npc in ipairs(existing.npcs) do knownNpcs[npc.id] = true end
+          for _, npc in ipairs(candidate.npcs or {}) do
+            if not knownNpcs[npc.id] then
+              existing.npcs[#existing.npcs + 1] = npc
+            end
           end
           joined = true
           break
@@ -632,7 +766,7 @@ function Planner.FindShoppingAreas(radius, filter)
       end
     end
     if not joined then
-      merged[#merged + 1] = c
+      merged[#merged + 1] = candidate
     end
   end
 
@@ -642,242 +776,205 @@ function Planner.FindShoppingAreas(radius, filter)
     return a.perHour > b.perHour
   end)
 
-  -- Greedy plan: keep picking the stop that covers the most items still missing (ties: the quickest), so the
-  -- list is finished in as few places as possible. The stops come first in the results, in the order to visit.
-  local covered, stops, used = {}, {}, {}
+  local coveredItems, stops, usedAreas = {}, {}, {}
   while true do
-    local best, bestItems, bestCount, bestHours
-    for _, m in ipairs(merged) do
-      if not used[m] then
-        local items, hours = {}, 0
-        for _, it in ipairs(m.items) do
-          if not covered[it.id] then
-            items[#items + 1] = it
-            hours = math.max(hours, it.hours)
+    local bestArea, bestItems, bestCount, bestHours
+    for _, area in ipairs(merged) do
+      if not usedAreas[area] then
+        local items, maxHours = {}, 0
+        for _, item in ipairs(area.items) do
+          if not coveredItems[item.id] then
+            items[#items + 1] = item
+            maxHours = math.max(maxHours, item.hours)
           end
         end
-        if #items > 0 and (not best or #items > bestCount or (#items == bestCount and hours < bestHours)) then
-          best, bestItems, bestCount, bestHours = m, items, #items, hours
+        if #items > 0 and (not bestArea or #items > bestCount or (#items == bestCount and maxHours < bestHours)) then
+          bestArea, bestItems, bestCount, bestHours = area, items, #items, maxHours
         end
       end
     end
-    if not best then break end
-    used[best] = true
-    for _, it in ipairs(bestItems) do covered[it.id] = true end
-    stops[#stops + 1] = { area = best, items = bestItems, hours = bestHours }
+    if not bestArea then break end
+    usedAreas[bestArea] = true
+    for _, item in ipairs(bestItems) do coveredItems[item.id] = true end
+    stops[#stops + 1] = { area = bestArea, items = bestItems, hours = bestHours }
   end
 
-  -- Items with a vendor are bought: one stop per vendor, folded into a farming stop on the same map when one is close.
-  local byVendor, vendorStops = {}, {}
+  local byVendorId, vendorStops = {}, {}
   for _, need in ipairs(needs) do
-    local v = bought[need.id]
-    if v then
-      local s = byVendor[v.vendor.id]
-      if not s then
-        s = copyArea(v)
-        s.items, s.shopping, s.matchCount = {}, true, 0
-        byVendor[v.vendor.id] = s
-        vendorStops[#vendorStops + 1] = s
+    local vendorArea = boughtFrom[need.id]
+    if vendorArea then
+      local stop = byVendorId[vendorArea.vendor.id]
+      if not stop then
+        stop = shallowCopyArea(vendorArea)
+        stop.items, stop.shopping, stop.matchCount = {}, true, 0
+        byVendorId[vendorArea.vendor.id] = stop
+        vendorStops[#vendorStops + 1] = stop
       end
-      s.items[#s.items + 1] = { id = need.id, name = need.name, remaining = need.remaining, target = need.target, owned = need.owned, buy = true }
-      s.matchCount = s.matchCount + 1
-      s.stopItems = s.items
-    end
-  end
-  local foldDist2 = (radius * 3) ^ 2
-  for _, vs in ipairs(vendorStops) do
-    local host, hostD
-    for _, s in ipairs(stops) do
-      if s.area.mapId == vs.mapId then
-        local dx, dy = (s.area.x - vs.x) * ASPECT, s.area.y - vs.y
-        local d = dx * dx + dy * dy
-        if d <= foldDist2 and (not hostD or d < hostD) then host, hostD = s, d end
-      end
-    end
-    if host then
-      host.area.buy = host.area.buy or {}
-      host.area.buy[#host.area.buy + 1] = vs
-    else
-      stops[#stops + 1] = { area = vs, items = vs.items, hours = 0, vendor = true }
+      stop.items[#stop.items + 1] = {
+        id = need.id, name = need.name, remaining = need.remaining, target = need.target, owned = need.owned, buy = true,
+      }
+      stop.matchCount = stop.matchCount + 1
+      stop.stopItems = stop.items
     end
   end
 
-  -- Order the stops by distance: the nearest to you first, then always the nearest to the previous one.
-  local function pos(a) return a.mapId, a.tx or a.x, a.ty or a.y end
-  local function between(m1, x1, y1, a)
+  local foldDistSq = (radius * 3) ^ 2
+  for _, vendorStop in ipairs(vendorStops) do
+    local hostStop, hostDistSq
+    for _, stop in ipairs(stops) do
+      if stop.area.mapId == vendorStop.mapId then
+        local dx, dy = (stop.area.x - vendorStop.x) * ZONE_ASPECT_RATIO, stop.area.y - vendorStop.y
+        local distSq = dx * dx + dy * dy
+        if distSq <= foldDistSq and (not hostDistSq or distSq < hostDistSq) then
+          hostStop, hostDistSq = stop, distSq
+        end
+      end
+    end
+    if hostStop then
+      hostStop.area.buy = hostStop.area.buy or {}
+      hostStop.area.buy[#hostStop.area.buy + 1] = vendorStop
+    else
+      stops[#stops + 1] = { area = vendorStop, items = vendorStop.items, hours = 0, vendor = true }
+    end
+  end
+
+  local function getCoords(area)
+    return area.mapId, area.tx or area.x, area.ty or area.y
+  end
+
+  local function distanceBetween(m1, x1, y1, area)
     if not m1 then return nil end
-    local m2, x2, y2 = pos(a)
-    local V = FP.Vendors
-    local d = V and V.Distance and V.Distance(m1, x1, y1, m2, x2, y2)
-    if d then return d end
-    if m1 == m2 then return math.sqrt(((x1 - x2) * ASPECT) ^ 2 + (y1 - y2) ^ 2) * 1000 end
+    local m2, x2, y2 = getCoords(area)
+    local vendors = FP.Vendors
+    local dist = vendors and vendors.Distance and vendors.Distance(m1, x1, y1, m2, x2, y2)
+    if dist then return dist end
+    if m1 == m2 then
+      return math.sqrt(((x1 - x2) * ZONE_ASPECT_RATIO) ^ 2 + (y1 - y2) ^ 2) * 1000
+    end
     return nil
   end
-  local pm, px, py
-  if FP.Vendors and FP.Vendors.PlayerPosition then pm, px, py = FP.Vendors.PlayerPosition() end
-  local remaining, route = {}, {}
-  for i, s in ipairs(stops) do remaining[i] = s end
-  while #remaining > 0 do
-    local bi, bd
-    for i, s in ipairs(remaining) do
-      local d = between(pm, px, py, s.area) or math.huge
-      if not bd or d < bd then bi, bd = i, d end
+
+  local curMap, curX, curY
+  if FP.Vendors and FP.Vendors.PlayerPosition then
+    curMap, curX, curY = FP.Vendors.PlayerPosition()
+  end
+
+  local remainingStops, orderedStops = {}, {}
+  for i, stop in ipairs(stops) do remainingStops[i] = stop end
+  while #remainingStops > 0 do
+    local bestIndex, bestDist
+    for i, stop in ipairs(remainingStops) do
+      local dist = distanceBetween(curMap, curX, curY, stop.area) or math.huge
+      if not bestDist or dist < bestDist then
+        bestIndex, bestDist = i, dist
+      end
     end
-    local s = table.remove(remaining, bi)
-    s.leg = bd ~= math.huge and bd or nil
-    route[#route + 1] = s
-    pm, px, py = pos(s.area)
+    local chosen = table.remove(remainingStops, bestIndex)
+    chosen.leg = bestDist ~= math.huge and bestDist or nil
+    orderedStops[#orderedStops + 1] = chosen
+    curMap, curX, curY = getCoords(chosen.area)
   end
-  stops = route
+  stops = orderedStops
 
-  local ordered, farmHours, travelHours = {}, 0, 0
-  for i, s in ipairs(stops) do
-    s.area.stop = i
-    s.area.stopItems = s.items
-    s.area.stopHours = not s.vendor and s.hours or nil
-    s.area.leg = s.leg
-    farmHours = farmHours + s.hours
-    -- the leg is in yards; with no known distance (another continent, no path) a few minutes are assumed
-    travelHours = travelHours + (s.leg and s.leg / TRAVEL_YARDS_PER_SEC / 3600 or UNKNOWN_LEG_HOURS)
-    ordered[#ordered + 1] = s.area
-  end
-  local totalHours = farmHours + travelHours
-  for _, m in ipairs(merged) do
-    if not used[m] then ordered[#ordered + 1] = m end
+  local orderedAreas, farmHours, travelHours = {}, 0, 0
+  for i, stop in ipairs(stops) do
+    stop.area.stop = i
+    stop.area.stopItems = stop.items
+    stop.area.stopHours = not stop.vendor and stop.hours or nil
+    stop.area.leg = stop.leg
+    farmHours = farmHours + stop.hours
+    travelHours = travelHours + (stop.leg and (stop.leg / TRAVEL_YARDS_PER_SEC / 3600) or UNKNOWN_LEG_HOURS)
+    orderedAreas[#orderedAreas + 1] = stop.area
   end
 
-  for _, m in ipairs(ordered) do
-    local zone = Data.ZoneName(m.mapId) or ("map " .. m.mapId)
-    local tag = m.stop and string.format("Stop %d: ", m.stop) or ""
-    m.shopping = true
-    if m.kind == "vendor" then
-      m.label = string.format("%sBuy at %s (%s)", tag, m.vendor.name, zone)
-    elseif m.matchCount > 1 then
-      m.label = string.format("%s%s (%d items)", tag, zone, m.matchCount)
+  for _, area in ipairs(merged) do
+    if not usedAreas[area] then
+      orderedAreas[#orderedAreas + 1] = area
+    end
+  end
+
+  for _, area in ipairs(orderedAreas) do
+    local zoneName = Data.ZoneName(area.mapId) or ("map " .. area.mapId)
+    local prefix = area.stop and string.format("Stop %d: ", area.stop) or ""
+    area.shopping = true
+    if area.kind == "vendor" then
+      area.label = string.format("%sBuy at %s (%s)", prefix, area.vendor.name, zoneName)
+    elseif area.matchCount > 1 then
+      area.label = string.format("%s%s (%d items)", prefix, zoneName, area.matchCount)
     else
-      m.label = string.format("%s%s (%s)", tag, zone, m.needItem.name)
+      area.label = string.format("%s%s (%s)", prefix, zoneName, area.needItem.name)
     end
-    m.btn = m.label
+    area.btn = area.label
   end
 
   local noSource = {}
   for _, need in ipairs(needs) do
-    if not farmable[need.id] and not bought[need.id] then
-      noSource[#noSource + 1] = { id = need.id, name = need.name, remaining = need.remaining, vendor = vendors[need.id] }
+    if not farmable[need.id] and not boughtFrom[need.id] then
+      noSource[#noSource + 1] = {
+        id = need.id, name = need.name, remaining = need.remaining, vendor = vendorsByItem[need.id],
+      }
     end
   end
 
   return {
-    areas = ordered, items = #needs, shopping = true, needs = needs, listName = FP.Plan.ActiveList().name,
-    stops = stops, totalHours = totalHours, farmHours = farmHours, travelHours = travelHours, noSource = noSource,
+    areas = orderedAreas,
+    items = #needs,
+    shopping = true,
+    needs = needs,
+    listName = FP.Plan.ActiveList().name,
+    stops = stops,
+    totalHours = farmHours + travelHours,
+    farmHours = farmHours,
+    travelHours = travelHours,
+    noSource = noSource,
   }
 end
 
 -- ---------------------------------------------------------------------------
--- Step 4: Discovery Mode ("Best Gold/Hour" & "Best XP/Hour")
+-- Discovery Mode ("Best Gold/Hour" & "Best XP/Hour")
 -- ---------------------------------------------------------------------------
 local npcDropIndex
 local function getNpcDropIndex()
   if npcDropIndex then return npcDropIndex end
-  local idx = {}
+  local index = {}
   if FP.DropData and FP.DropData.items then
-    for itemId, list in pairs(FP.DropData.items) do
-      for npcStr, rateStr in list:gmatch("(%d+)~(%d+)") do
-        local npc = tonumber(npcStr)
+    for itemId, rawList in pairs(FP.DropData.items) do
+      for npcStr, rateStr in rawList:gmatch("(%d+)~(%d+)") do
+        local npcId = tonumber(npcStr)
         local rate = tonumber(rateStr)
-        if npc and rate and rate > 0 then
-          idx[npc] = idx[npc] or {}
-          idx[npc][#idx[npc] + 1] = { itemId = itemId, p = math.min(rate / 10000, 1) }
+        if npcId and rate and rate > 0 then
+          index[npcId] = index[npcId] or {}
+          index[npcId][#index[npcId] + 1] = { itemId = itemId, p = math.min(rate / 10000, 1) }
         end
       end
     end
   end
-  npcDropIndex = idx
-  return idx
+  npcDropIndex = index
+  return index
 end
 
--- Expected copper per kill for a mob: sum(dropChance * itemPrice) + coin baseline.
-local function expectedCopperPerKill(npc, mobLevel)
-  local idx = getNpcDropIndex()
-  local drops = idx[npc]
+local function expectedCopperPerKill(npcId, mobLevel)
+  local drops = getNpcDropIndex()[npcId]
   local total = 0
   if drops then
-    for _, d in ipairs(drops) do
-      -- very rare drops (fallback rates of unverified items) would swamp the value of an ordinary mob
-      if d.p >= 0.01 then
-        local price = (FP.Plan and FP.Plan.Price(d.itemId)) or (FP.Session and FP.Session.SellPrice(d.itemId)) or 0
-        total = total + d.p * price
+    for _, drop in ipairs(drops) do
+      if drop.p >= 0.01 then
+        local price = (FP.Plan and FP.Plan.Price(drop.itemId))
+          or (FP.Session and FP.Session.SellPrice(drop.itemId))
+          or 0
+        total = total + drop.p * price
       end
     end
   end
-  -- Base coin drop estimate by level when no specific drops dominate
-  local lv = mobLevel or 1
-  total = total + lv * 2.5
-  return total
+  return total + (mobLevel or 1) * 2.5
 end
 
--- Discovers top farming areas across the world ranked by estimated Gold/Hour.
--- With zoneId only that zone is scanned and all its areas are listed instead of the best one of every zone.
-function Planner.DiscoverGold(playerLevel, radius, filter, zoneId)
-  local Data = FP.Data
-  local lv = playerLevel or (FP.Compat and FP.Compat.PlayerLevel())
-  local minLv = lv and math.max(1, lv - 8) or nil
-  local maxLv = lv and (lv + 2) or nil
-
-  local bestZones = {}
-  for _, z in ipairs(Data.GetZones()) do
-    local spawns = (not zoneId or z.id == zoneId) and Data.GetSpawns(z.id) or {}
-    local npcInfo, points = {}, {}
-    for _, npc in ipairs(sortedKeys(spawns)) do
-      FP.Jobs.Yield()
-      if Data.PassesFilter(npc, filter) and not Data.GetMobInfo(npc).special then
-        local mob = Data.GetMobInfo(npc)
-        local mlv = mob.level
-        if not minLv or not mlv or (mlv >= minLv and mlv <= maxLv) then
-          local ev = expectedCopperPerKill(npc, mlv)
-          if ev > 0 then
-            npcInfo[npc] = {
-              name = Data.GetNpcName(npc), p = ev / 10000, hits = 0, kills = 0, basis = "database",
-              level = mob.level, lmin = mob.lmin, lmax = mob.lmax, ctype = mob.ctype,
-              caster = mob.caster, ranged = mob.ranged, elite = mob.elite,
-            }
-            for _, pt in ipairs(spawns[npc]) do
-              points[#points + 1] = { x = pt.x, y = pt.y, sx = pt.x * ASPECT, sy = pt.y, w = ev / 10000, npc = npc, alive = true }
-            end
-          end
-        end
-      end
-    end
-    if #points > 0 then
-      local found = cluster(points, npcInfo, radius, z.id)
-      for i = 1, zoneId and #found or math.min(#found, 1) do
-        local top = found[i]
-        if top.perHour > 0 then
-          local a = copyArea(top)
-          a.kind, a.zoneName, a.discoverMode = "drop", z.name, "gold"
-          a.goldPerHour = a.perHour * 10000
-          a.label = string.format("%s (~%.1fg/h)", z.name, a.perHour)
-          a.btn = string.format("Gold: %s ~%.1fg/h", z.name, a.perHour)
-          bestZones[#bestZones + 1] = a
-        end
-      end
-    end
-  end
-
-  table.sort(bestZones, byBandThenRate(lv))
-
-  local out = {}
-  for i = 1, math.min(#bestZones, MAX_DROP_ZONES) do out[i] = bestZones[i] end
-  return { areas = out, vendors = 0, drops = #out, gathers = 0, mode = "gold" }
-end
-
--- Classic/Forever base kill XP formula adjusted by level difference.
-local function xpPerKill(playerLv, mobLv)
-  if not mobLv or mobLv <= 0 then return 0 end
-  playerLv = playerLv or mobLv
-  local diff = mobLv - playerLv
+local function xpPerKill(playerLevel, mobLevel)
+  if not mobLevel or mobLevel <= 0 then return 0 end
+  playerLevel = playerLevel or mobLevel
+  local diff = mobLevel - playerLevel
   if diff < -7 then return 0 end
-  local base = 45 + 5 * mobLv
+  local base = 45 + 5 * mobLevel
   local mult = 1.0
   if diff > 0 then
     mult = 1.0 + math.min(diff, 4) * 0.05
@@ -887,56 +984,107 @@ local function xpPerKill(playerLv, mobLv)
   return math.floor(base * mult)
 end
 
--- Discovers top grinding circuits across the world ranked by estimated XP/Hour.
-function Planner.DiscoverXP(playerLevel, radius, filter, zoneId)
+-- Shared zone scanner used by both DiscoverGold and DiscoverXP.
+local function discoverByWeight(playerLevel, radius, filter, zoneId, mode, weightFn, formatAreaFn)
   local Data = FP.Data
-  local lv = playerLevel or (FP.Compat and FP.Compat.PlayerLevel()) or 30
-  local minLv = math.max(1, lv - 4)
-  local maxLv = lv + 2
+  local candidates = {}
 
-  local bestZones = {}
-  for _, z in ipairs(Data.GetZones()) do
-    local spawns = (not zoneId or z.id == zoneId) and Data.GetSpawns(z.id) or {}
+  for _, zone in ipairs(Data.GetZones()) do
+    local spawns = (not zoneId or zone.id == zoneId) and Data.GetSpawns(zone.id) or {}
     local npcInfo, points = {}, {}
-    for _, npc in ipairs(sortedKeys(spawns)) do
+    for _, npcId in ipairs(getSortedKeys(spawns)) do
       FP.Jobs.Yield()
-      if Data.PassesFilter(npc, filter) and not Data.GetMobInfo(npc).special then
-        local mob = Data.GetMobInfo(npc)
-        local mlv = mob.level
-        if mlv and mlv >= minLv and mlv <= maxLv then
-          local xp = xpPerKill(lv, mlv)
-          if xp > 0 then
-            npcInfo[npc] = {
-              name = Data.GetNpcName(npc), p = xp, hits = 0, kills = 0, basis = "database",
-              level = mob.level, lmin = mob.lmin, lmax = mob.lmax, ctype = mob.ctype,
-              caster = mob.caster, ranged = mob.ranged, elite = mob.elite,
+      local mob = Data.GetMobInfo(npcId)
+      if Data.PassesFilter(npcId, filter) and not mob.special then
+        local weight = weightFn(npcId, mob)
+        if weight and weight > 0 then
+          npcInfo[npcId] = {
+            name = Data.GetNpcName(npcId),
+            p = weight,
+            hits = 0,
+            kills = 0,
+            basis = "database",
+            level = mob.level,
+            lmin = mob.lmin,
+            lmax = mob.lmax,
+            ctype = mob.ctype,
+            caster = mob.caster,
+            ranged = mob.ranged,
+            elite = mob.elite,
+          }
+          for _, pt in ipairs(spawns[npcId]) do
+            points[#points + 1] = {
+              x = pt.x, y = pt.y, sx = pt.x * ZONE_ASPECT_RATIO, sy = pt.y, w = weight, npc = npcId, alive = true,
             }
-            for _, pt in ipairs(spawns[npc]) do
-              points[#points + 1] = { x = pt.x, y = pt.y, sx = pt.x * ASPECT, sy = pt.y, w = xp, npc = npc, alive = true }
-            end
           end
         end
       end
     end
+
     if #points > 0 then
-      local found = cluster(points, npcInfo, radius, z.id)
-      for i = 1, zoneId and #found or math.min(#found, 1) do
+      local found = clusterPoints(points, npcInfo, radius, zone.id, false)
+      local limit = zoneId and #found or math.min(#found, 1)
+      for i = 1, limit do
         local top = found[i]
         if top.perHour > 0 then
-          local a = copyArea(top)
-          a.kind, a.zoneName, a.discoverMode = "drop", z.name, "xp"
-          a.xpPerHour = a.perHour
-          a.label = string.format("%s (~%.0f xp/h)", z.name, a.perHour)
-          a.btn = string.format("XP: %s ~%.1fk/h", z.name, a.perHour / 1000)
-          bestZones[#bestZones + 1] = a
+          local area = shallowCopyArea(top)
+          area.kind = "drop"
+          area.zoneName = zone.name
+          area.discoverMode = mode
+          formatAreaFn(area, zone.name)
+          candidates[#candidates + 1] = area
         end
       end
     end
   end
 
-  table.sort(bestZones, byBandThenRate(lv))
+  table.sort(candidates, compareByBandThenRate(playerLevel))
 
-  local out = {}
-  for i = 1, math.min(#bestZones, MAX_DROP_ZONES) do out[i] = bestZones[i] end
-  return { areas = out, vendors = 0, drops = #out, gathers = 0, mode = "xp" }
+  local output = {}
+  for i = 1, math.min(#candidates, MAX_DROP_ZONES) do
+    output[i] = candidates[i]
+  end
+  return { areas = output, vendors = 0, drops = #output, gathers = 0, mode = mode }
+end
+
+function Planner.DiscoverGold(playerLevel, radius, filter, zoneId)
+  local level = playerLevel or (FP.Compat and FP.Compat.PlayerLevel())
+  local minLevel = level and math.max(1, level - 8) or nil
+  local maxLevel = level and (level + 2) or nil
+
+  return discoverByWeight(level, radius, filter, zoneId, "gold",
+    function(npcId, mob)
+      local mobLevel = mob.level
+      if minLevel and mobLevel and (mobLevel < minLevel or mobLevel > maxLevel) then
+        return nil
+      end
+      return expectedCopperPerKill(npcId, mobLevel) / 10000
+    end,
+    function(area, zoneName)
+      area.goldPerHour = area.perHour * 10000
+      area.label = string.format("%s (~%.1fg/h)", zoneName, area.perHour)
+      area.btn = string.format("Gold: %s ~%.1fg/h", zoneName, area.perHour)
+    end
+  )
+end
+
+function Planner.DiscoverXP(playerLevel, radius, filter, zoneId)
+  local level = playerLevel or (FP.Compat and FP.Compat.PlayerLevel()) or 30
+  local minLevel = math.max(1, level - 4)
+  local maxLevel = level + 2
+
+  return discoverByWeight(level, radius, filter, zoneId, "xp",
+    function(_, mob)
+      local mobLevel = mob.level
+      if not mobLevel or mobLevel < minLevel or mobLevel > maxLevel then
+        return nil
+      end
+      return xpPerKill(level, mobLevel)
+    end,
+    function(area, zoneName)
+      area.xpPerHour = area.perHour
+      area.label = string.format("%s (~%.0f xp/h)", zoneName, area.perHour)
+      area.btn = string.format("XP: %s ~%.1fk/h", zoneName, area.perHour / 1000)
+    end
+  )
 end

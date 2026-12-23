@@ -1,116 +1,133 @@
-local ADDON, FP = ...
+local _, FP = ...
 
--- The mode drop-down next to the item search: Items, Farm lists, Best gold / hour and Best XP / hour. The mode decides
--- what the search box searches (items, farm lists, nothing), whether the zone box is used, and what the results show.
+-- Header mode tabs (Items, Farm Lists, NPCs) and per-mode state memory.
 local UI = FP.UI
-local L, W = FP.Layout, FP.Widgets
+local Layout, Widgets = FP.Layout, FP.Widgets
 local Planner, Jobs, Plan = FP.Planner, FP.Jobs, FP.Plan
-local state, S, ANYWHERE = UI.state, UI.search, UI.ANYWHERE
+local state, searchState, ANYWHERE = UI.state, UI.search, UI.ANYWHERE
 
-local function icon(name)
-  return "|TInterface\\Icons\\" .. name .. ":14:14:0:0:64:64:5:59:5:59|t "
-end
-
--- The ranking modes ("gold" and "xp") still work in code but are not offered until their numbers can be trusted.
 UI.MODES = {
   { key = "items", text = "Items", header = "Item or reagent:", tip = "Find where to get an item." },
   { key = "lists", text = "Farm Lists", header = "Farm list:", tip = "Plan and edit your lists of items to farm." },
   { key = "npcs", text = "NPCs", header = "NPC:", tip = "Find a vendor, trainer, quest giver or creature by name and go to it." },
 }
+
 local HIDDEN_MODES = {
   gold = { header = "Best gold per hour:" },
   xp = { header = "Best XP per hour:" },
 }
 
-local function modeIndex(key)
-  for i, m in ipairs(UI.MODES) do
-    if m.key == key then return i end
+local function findModeIndex(modeKey)
+  for i, mode in ipairs(UI.MODES) do
+    if mode.key == modeKey then return i end
   end
   return nil
 end
 
--- The tabs in the middle of the header; the hidden ranking modes light none of them.
-function UI.BuildModeTabs(f)
+function UI.BuildModeTabs(frame)
   local gap = 6
-  local x = (L.WIDTH - (#UI.MODES * L.TAB_W + (#UI.MODES - 1) * gap)) / 2
-  f.modeTabs = {}
-  for i, m in ipairs(UI.MODES) do
-    f.modeTabs[i] = W.Tab(f, m.text, x + (i - 1) * (L.TAB_W + gap), -(L.HEADER_H - L.TAB_H) / 2, L.TAB_W, L.TAB_H, function()
-      if f.selectTab then f.selectTab("farm") end
-      UI.SetMode(m.key)
-    end, m.tip)
-    f.modeTabs[i]:SetFrameLevel(f:GetFrameLevel() + 90)
+  local startX = (Layout.WIDTH - (#UI.MODES * Layout.TAB_W + (#UI.MODES - 1) * gap)) / 2
+  frame.modeTabs = {}
+
+  for i, mode in ipairs(UI.MODES) do
+    local tab = Widgets.Tab(
+      frame,
+      mode.text,
+      startX + (i - 1) * (Layout.TAB_W + gap),
+      -(Layout.HEADER_H - Layout.TAB_H) / 2,
+      Layout.TAB_W,
+      Layout.TAB_H,
+      function()
+        if frame.selectTab then frame.selectTab("farm") end
+        UI.SetMode(mode.key)
+      end,
+      mode.tip
+    )
+    tab:SetFrameLevel(frame:GetFrameLevel() + 90)
+    frame.modeTabs[i] = tab
   end
-  f.modeTabs[1]:SetChecked(true)
+  frame.modeTabs[1]:SetChecked(true)
 end
 
-local function enable(box, on)
-  if box.SetEnabled then box:SetEnabled(on) end
-  box:SetAlpha(on and 1 or 0.5)
-  if not on then box:ClearFocus() end
+local function setControlEnabled(editBox, enabled)
+  if editBox.SetEnabled then editBox:SetEnabled(enabled) end
+  editBox:SetAlpha(enabled and 1 or 0.5)
+  if not enabled then editBox:ClearFocus() end
 end
 
--- Each mode remembers what was selected in it, so switching away and back finds the same item, NPC, list and area.
-local function remember(key)
+local function saveModeState(modeKey)
   state.memory = state.memory or {}
-  state.memory[key] = { item = state.item, zone = state.zone, result = state.result, areaIdx = state.areaIdx }
+  state.memory[modeKey] = {
+    item = state.item,
+    zone = state.zone,
+    result = state.result,
+    areaIdx = state.areaIdx,
+  }
 end
 
--- Puts the remembered result back; false when there is nothing usable (then the mode starts fresh).
-local function restoreResult(mem)
-  if not (mem and mem.item and mem.result and not mem.result.pending) then return false end
-  state.zone, state.item = mem.zone, mem.item
-  if mem.zone then UI.SetZoneText(mem.zone) end
-  UI.SetItemText(mem.item.name or "")
-  state.result, state.areaIdx = mem.result, mem.areaIdx or 1
+local function restoreModeResult(saved)
+  if not (saved and saved.item and saved.result and not saved.result.pending) then
+    return false
+  end
+  state.zone, state.item = saved.zone, saved.item
+  if saved.zone then UI.SetZoneText(saved.zone) end
+  UI.SetItemText(saved.item.name or "")
+  state.result, state.areaIdx = saved.result, saved.areaIdx or 1
   if UI.RefreshResults then UI.RefreshResults() end
   UI.RenderDetails()
   UI.PushToMap()
   return true
 end
 
--- Switches the mode and shows what that mode starts with.
-function UI.SetMode(key)
-  local f = UI.frame
-  if not f then return end
-  local mem = state.memory and state.memory[key]
-  if state.mode and state.mode ~= key then remember(state.mode) end
-  state.mode, state.editing, state.navigating = key, false, nil
+function UI.SetMode(modeKey)
+  local frame = UI.frame
+  if not frame then return end
+
+  local saved = state.memory and state.memory[modeKey]
+  if state.mode and state.mode ~= modeKey then saveModeState(state.mode) end
+
+  state.mode, state.editing, state.navigating = modeKey, false, nil
   Jobs.Cancel(state.searchJob)
   Jobs.Cancel(state.suggestJob)
   state.searchJob, state.result, state.areaIdx = nil, nil, 1
-  S.itemFilter = ""
-  for i, tab in ipairs(f.modeTabs or {}) do tab:SetChecked(i == modeIndex(key)) end
-  f.itemHeader:SetText((UI.MODES[modeIndex(key) or 0] or HIDDEN_MODES[key]).header)
-  enable(f.itemSearch, key == "items" or key == "lists" or key == "npcs")
-  enable(f.zoneSearch, key ~= "lists" and key ~= "npcs")
-  f.catDropdown.button:SetEnabled(key == "items")
+  searchState.itemFilter = ""
+
+  local activeIndex = findModeIndex(modeKey)
+  for i, tab in ipairs(frame.modeTabs or {}) do tab:SetChecked(i == activeIndex) end
+  frame.itemHeader:SetText((UI.MODES[activeIndex or 0] or HIDDEN_MODES[modeKey]).header)
+
+  setControlEnabled(frame.itemSearch, modeKey == "items" or modeKey == "lists" or modeKey == "npcs")
+  setControlEnabled(frame.zoneSearch, modeKey ~= "lists" and modeKey ~= "npcs")
+  frame.catDropdown.button:SetEnabled(modeKey == "items")
   UI.HideDropdown()
 
-  if key == "npcs" then
+  if modeKey == "npcs" then
     state.zone = ANYWHERE
     UI.SetZoneText(ANYWHERE)
     state.item = nil
     UI.SetItemText("")
-    if mem and mem.item and mem.item.npc then
-      UI.SelectNpc({ id = mem.item.npc })
-      state.areaIdx = math.min(mem.areaIdx or 1, math.max(1, #(state.result.areas or {})))
+    if saved and saved.item and saved.item.npc then
+      UI.SelectNpc({ id = saved.item.npc })
+      state.areaIdx = math.min(saved.areaIdx or 1, math.max(1, #(state.result.areas or {})))
       UI.RenderDetails()
       UI.PushToMap()
       return
     end
     UI.RenderDetails()
     UI.PushToMap()
-  elseif key == "items" then
-    if restoreResult(mem) then return end
+  elseif modeKey == "items" then
+    if restoreModeResult(saved) then return end
     state.item = nil
     UI.SetItemText("")
     UI.Recompute()
-  elseif key == "lists" then
+  elseif modeKey == "lists" then
     state.zone = ANYWHERE
     UI.SetZoneText(ANYWHERE)
-    state.keepIdx = mem and mem.areaIdx
-    UI.SelectList(mem and mem.item and mem.item.list and Plan.GetList(mem.item.list) and mem.item.list or Plan.ActiveList().id)
+    state.keepIdx = saved and saved.areaIdx
+    local targetListId = (saved and saved.item and saved.item.list and Plan.GetList(saved.item.list))
+      and saved.item.list
+      or Plan.ActiveList().id
+    UI.SelectList(targetListId)
   else
     state.zone = state.zone or ANYWHERE
     UI.SetZoneText(state.zone)
@@ -118,57 +135,78 @@ function UI.SetMode(key)
   end
 end
 
--- Picks an NPC in the NPCs mode: one area per place it stands (a few spots), or the box around its spots on a map when
--- it stands in many (a roaming creature).
-function UI.SelectNpc(d)
-  local info = FP.Data.GetNpc(d.id)
+function UI.SelectNpc(entry)
+  local info = FP.Data.GetNpc(entry.id)
   local areas = {}
-  for mapId, pts in pairs(info.spots) do
-    local zone = FP.Data.ZoneName(mapId)
-    local function add(x, y, rx, ry)
+
+  for mapId, spots in pairs(info.spots) do
+    local zoneName = FP.Data.ZoneName(mapId)
+    local function addArea(x, y, rx, ry)
       areas[#areas + 1] = {
-        kind = "npc", mapId = mapId, x = x, y = y, tx = x, ty = y, rx = rx, ry = ry,
-        npc = info, label = info.name, zoneName = zone, count = #pts,
+        kind = "npc",
+        mapId = mapId,
+        x = x,
+        y = y,
+        tx = x,
+        ty = y,
+        rx = rx,
+        ry = ry,
+        npc = info,
+        label = info.name,
+        zoneName = zoneName,
+        count = #spots,
       }
     end
-    if #pts <= 3 then
-      for _, p in ipairs(pts) do add(p.x, p.y, 0.015, 0.022) end
+
+    if #spots <= 3 then
+      for _, spot in ipairs(spots) do addArea(spot.x, spot.y, 0.015, 0.022) end
     else
-      local x0, x1, y0, y1 = 1, 0, 1, 0
-      for _, p in ipairs(pts) do
-        x0, x1, y0, y1 = math.min(x0, p.x), math.max(x1, p.x), math.min(y0, p.y), math.max(y1, p.y)
+      local minX, maxX, minY, maxY = 1, 0, 1, 0
+      for _, spot in ipairs(spots) do
+        minX, maxX = math.min(minX, spot.x), math.max(maxX, spot.x)
+        minY, maxY = math.min(minY, spot.y), math.max(maxY, spot.y)
       end
-      add((x0 + x1) / 2, (y0 + y1) / 2, math.max(0.015, (x1 - x0) / 2), math.max(0.022, (y1 - y0) / 2))
+      local centerX, centerY = (minX + maxX) / 2, (minY + maxY) / 2
+      local closestSpot, bestDistSq = spots[1], math.huge
+      for _, spot in ipairs(spots) do
+        local distSq = (spot.x - centerX) ^ 2 + (spot.y - centerY) ^ 2
+        if distSq < bestDistSq then closestSpot, bestDistSq = spot, distSq end
+      end
+      addArea(centerX, centerY, math.max(0.015, (maxX - minX) / 2), math.max(0.022, (maxY - minY) / 2))
+      areas[#areas].tx, areas[#areas].ty = closestSpot.x, closestSpot.y
     end
   end
+
   table.sort(areas, function(a, b)
     if a.count ~= b.count then return a.count > b.count end
     return a.mapId < b.mapId
   end)
   for i = 5, #areas do areas[i] = nil end
-  state.item = { id = 0, name = info.name, npc = d.id }
+
+  state.item = { id = 0, name = info.name, npc = entry.id }
   state.result, state.areaIdx = { areas = areas }, 1
-  S.itemFilter = ""
+  searchState.itemFilter = ""
   UI.SetItemText(info.name)
   UI.HideDropdown()
   UI.RenderDetails()
   UI.PushToMap()
 end
 
--- Ranks the places for gold or xp per hour; with a zone picked only that zone is looked at.
 function UI.RunDiscovery()
   local mode = state.mode
   local label = mode == "xp" and "Best XP / Hour" or "Best Gold / Hour"
   state.item = { id = 0, name = label }
   UI.SetItemText(label)
-  local zoneId = state.zone and state.zone.id ~= 0 and state.zone.id or nil
+
+  local zoneId = (state.zone and state.zone.id ~= 0) and state.zone.id or nil
   Jobs.Cancel(state.searchJob)
   state.searchJob = Jobs.Run(function()
-    local level = FP.Compat.PlayerLevel()
-    local res = mode == "xp" and Planner.DiscoverXP(level, nil, state.filter, zoneId)
-      or Planner.DiscoverGold(level, nil, state.filter, zoneId)
+    local playerLevel = FP.Compat.GetPlayerLevel()
+    local result = mode == "xp"
+      and Planner.DiscoverXP(playerLevel, nil, state.filter, zoneId)
+      or Planner.DiscoverGold(playerLevel, nil, state.filter, zoneId)
     if state.mode ~= mode then return end
-    state.result, state.areaIdx = res, 1
+    state.result, state.areaIdx = result, 1
     if UI.RefreshResults then UI.RefreshResults() end
     UI.RenderDetails()
     UI.PushToMap()
@@ -176,54 +214,51 @@ function UI.RunDiscovery()
 end
 
 -- ---------------------------------------------------------------------------
--- Farm lists
+-- Farm list dropdown helpers
 -- ---------------------------------------------------------------------------
-
--- The rows of the search drop-down in the lists mode: "New list", then the matching lists, favourites first.
-function UI.ListEntries(filter)
-  local out = { { id = "new", newList = true } }
-  for _, l in ipairs(Plan.SearchLists(filter)) do out[#out + 1] = { id = l.id, list = l } end
-  return out
+function UI.ListEntries(filterText)
+  local entries = { { id = "new", newList = true } }
+  for _, list in ipairs(Plan.SearchLists(filterText)) do
+    entries[#entries + 1] = { id = list.id, list = list }
+  end
+  return entries
 end
 
-function UI.RenderListRow(row, d)
-  if d.newList then
+function UI.RenderListRow(row, data)
+  if data.newList then
     row.icon:SetTexture(FP.Theme.TEX.NOTE_ICON)
     local typed = UI.frame.itemSearch:GetText() or ""
     row.text:SetText("|cff40ff40+ New list|r" .. (typed ~= "" and (" \"" .. typed .. "\"") or ""))
     return
   end
-  local l = d.list
+  local list = data.list
   row.icon:SetTexture(FP.Theme.TEX.LIST_ICON)
-  row.text:SetText(string.format("%s%s |cff9d9d9d(%d)|r", l.fav and "|cffffd100*|r " or "", l.name, Plan.ListSize(l)))
+  row.text:SetText(string.format("%s%s |cff9d9d9d(%d)|r", list.fav and "|cffffd100*|r " or "", list.name, Plan.ListSize(list)))
 end
 
--- Picks a row of the list drop-down: an existing list, or a new one that opens in the editor to be filled in.
-function UI.PickList(d)
-  if d.newList then
+function UI.PickList(data)
+  if data.newList then
     local name = UI.frame.itemSearch:GetText() or ""
     local list = Plan.NewList(name)
     UI.SelectList(list.id)
     UI.EditList(true)
   else
-    UI.SelectList(d.id)
+    UI.SelectList(data.id)
   end
 end
 
--- Makes a list the active one and plans it.
-function UI.SelectList(id)
-  Plan.SetActive(id)
+function UI.SelectList(listId)
+  Plan.SetActive(listId)
   local list = Plan.ActiveList()
   state.editing = false
   state.result = nil
   state.item = { id = 0, name = list.name, list = list.id }
-  S.itemFilter = ""
+  searchState.itemFilter = ""
   UI.SetItemText(list.name)
   UI.HideDropdown()
   UI.PlanList()
 end
 
--- Plans the active list: where to buy and farm everything in it, nearest stop first.
 function UI.PlanList()
   Jobs.Cancel(state.searchJob)
   state.searchJob, state.areaIdx = nil, 1
@@ -233,11 +268,13 @@ function UI.PlanList()
     UI.PushToMap()
     return
   end
+
   UI.RenderDetails()
   state.searchJob = Jobs.Run(function()
-    local res = Planner.FindShoppingAreas(nil, state.filter)
+    local result = Planner.FindShoppingAreas(nil, state.filter)
     if state.mode ~= "lists" then return end
-    state.result, state.areaIdx = res, math.min(state.keepIdx or 1, math.max(1, #(res.areas or {})))
+    state.result = result
+    state.areaIdx = math.min(state.keepIdx or 1, math.max(1, #(result.areas or {})))
     state.keepIdx = nil
     if UI.RefreshResults then UI.RefreshResults() end
     UI.RenderDetails()
@@ -245,10 +282,9 @@ function UI.PlanList()
   end, "Planning the farm list...")
 end
 
--- The pencil and check mark button: opens the editor over the details, or saves it and shows the plan again.
-function UI.EditList(on)
+function UI.EditList(enableEdit)
   if state.mode ~= "lists" then return end
-  if on then
+  if enableEdit then
     if state.navigating then UI.StopNavigation() end
     state.editing = true
     FP.Lists.Open(Plan.ActiveList().id)
@@ -259,7 +295,7 @@ function UI.EditList(on)
   end
 end
 
-function UI.DeleteList(id)
-  Plan.DeleteList(id)
+function UI.DeleteList(listId)
+  Plan.DeleteList(listId)
   UI.SelectList(Plan.ActiveList().id)
 end

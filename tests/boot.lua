@@ -1,11 +1,12 @@
--- Loads the stubs, the fake world and the whole addon (in .toc order) into the global FP.
--- Globals from run.py: ROOT (repository folder).
+-- Loads API stubs, the fake test world, and the full addon (in .toc order) into global FP.
+-- Expected global from run.py: ROOT (repository root path).
 dofile(ROOT .. "/tests/stubs.lua")
 dofile(ROOT .. "/tests/fixtures.lua")
 dofile(ROOT .. "/tests/lib.lua")
 
 FarmPlannerDB = {}
 FP = {}
+
 for line in io.lines(ROOT .. "/FarmPlanner.toc") do
   line = line:gsub("\r", "")
   if line:match("%.lua$") and not line:match("^#") then
@@ -14,7 +15,10 @@ for line in io.lines(ROOT .. "/FarmPlanner.toc") do
   end
 end
 
--- runs every queued background job to the end
+-- Tests run against the fake world in fixtures.lua instead of shipped dungeon data.
+FP.DungeonData = {}
+
+-- Drains all queued background jobs synchronously.
 function RUN_JOBS()
   local guard = 0
   while FP.Jobs.Count() > 0 and guard < 1000 do

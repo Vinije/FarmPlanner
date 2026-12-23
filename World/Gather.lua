@@ -1,152 +1,190 @@
-local ADDON, FP = ...
+local _, FP = ...
 
--- Herb and ore nodes and skinnable beasts, from the bundled data (see tools/build_data.py).
--- Fishing is not covered: no data source maps fishing pools to the items they give.
-local G = {}
-FP.Gather = G
+-- Herb/ore node and skinnable beast query layer over the bundled FP.GatherData table.
+local Gather = {}
+FP.Gather = Gather
 
-G.CATEGORIES = {
+Gather.CATEGORIES = {
   { key = "herb", text = "Herbs" },
   { key = "ore", text = "Ore / mining" },
   { key = "skin", text = "Skinning" },
 }
 
-local function data()
+local function getGatherData()
   return FP.GatherData
 end
 
-function G.Available()
-  return data() ~= nil
+function Gather.Available()
+  return getGatherData() ~= nil
 end
 
-local objCache, beastCache = {}, {}
+local objectCache, beastCache = {}, {}
 
-local function getObject(id)
-  local c = objCache[id]
-  if c then return c end
-  local raw = data().objects[id]
+local function getObject(objectId)
+  local cached = objectCache[objectId]
+  if cached then return cached end
+
+  local raw = getGatherData().objects[objectId]
   if not raw then return nil end
-  local name, kind, spots = raw:match("^([^|]*)|([^|]*)|(.*)$")
-  c = { id = id, name = name, kind = kind, pins = FP.Vendors.DecodeSpots(spots or "") }
-  objCache[id] = c
-  return c
+
+  local name, kind, encodedSpots = raw:match("^([^|]*)|([^|]*)|(.*)$")
+  cached = {
+    id = objectId,
+    name = name,
+    kind = kind,
+    pins = FP.Vendors.DecodeSpots(encodedSpots or ""),
+  }
+  objectCache[objectId] = cached
+  return cached
 end
 
-local function getBeast(id)
-  local c = beastCache[id]
-  if c then return c end
-  local raw = data().beasts[id]
+local function getBeast(npcId)
+  local cached = beastCache[npcId]
+  if cached then return cached end
+
+  local raw = getGatherData().beasts[npcId]
   if not raw then return nil end
-  local name, spots = raw:match("^([^|]*)|(.*)$")
-  c = { id = id, name = name, pins = FP.Vendors.DecodeSpots(spots or "") }
-  beastCache[id] = c
-  return c
+
+  local name, encodedSpots = raw:match("^([^|]*)|(.*)$")
+  cached = {
+    id = npcId,
+    name = name,
+    pins = FP.Vendors.DecodeSpots(encodedSpots or ""),
+  }
+  beastCache[npcId] = cached
+  return cached
 end
 
-local function onMap(pins, mapId)
-  local out = {}
-  for _, p in ipairs(pins) do
-    if p.m == mapId then out[#out + 1] = p end
-  end
-  return out
-end
-
--- Categories an item belongs to: { herb = true, ore = true, skin = true }.
-function G.Categories(itemId)
-  local d = data()
-  local cats = {}
-  if not d then return cats end
-  local nodes = d.nodes[itemId]
-  if nodes then
-    for ref in nodes:gmatch("[^,]+") do
-      local o = getObject(tonumber(ref:match("^(%d+)")))
-      if o then cats[o.kind] = true end
+local function filterPinsByMap(pins, mapId)
+  local matched = {}
+  for _, pin in ipairs(pins) do
+    if pin.m == mapId then
+      matched[#matched + 1] = pin
     end
   end
-  if d.skin[itemId] then cats.skin = true end
-  return cats
+  return matched
 end
 
-function G.HasCategory(itemId, key)
-  return G.Categories(itemId)[key] == true
+function Gather.Categories(itemId)
+  local data = getGatherData()
+  local categories = {}
+  if not data then return categories end
+
+  local nodeRefs = data.nodes[itemId]
+  if nodeRefs then
+    for ref in nodeRefs:gmatch("[^,]+") do
+      local obj = getObject(tonumber(ref:match("^(%d+)")))
+      if obj then categories[obj.kind] = true end
+    end
+  end
+  if data.skin[itemId] then categories.skin = true end
+  return categories
 end
 
--- Sources of the item on one map: { {kind, name, w, pins, key, npc}, ... }.
--- w is the expected yield per point (a node's chance, 1 for a skinned beast).
-function G.Sources(mapId, itemId)
-  local d = data()
-  local out = {}
-  if not d then return out end
+function Gather.HasCategory(itemId, categoryKey)
+  return Gather.Categories(itemId)[categoryKey] == true
+end
 
-  local nodes = d.nodes[itemId]
-  if nodes then
-    for ref in nodes:gmatch("[^,]+") do
-      local id, chance = ref:match("^(%d+)~(%d+)$")
-      local o = id and getObject(tonumber(id))
-      if o then
-        local pins = onMap(o.pins, mapId)
+function Gather.Sources(mapId, itemId)
+  local data = getGatherData()
+  local sources = {}
+  if not data then return sources end
+
+  local nodeRefs = data.nodes[itemId]
+  if nodeRefs then
+    for ref in nodeRefs:gmatch("[^,]+") do
+      local idStr, chanceStr = ref:match("^(%d+)~(%d+)$")
+      local obj = idStr and getObject(tonumber(idStr))
+      if obj then
+        local pins = filterPinsByMap(obj.pins, mapId)
         if #pins > 0 then
-          local c = tonumber(chance) or 0
-          out[#out + 1] = { kind = o.kind, name = o.name, key = o.id, pins = pins, w = c > 0 and c / 10000 or 0.5 }
+          local rawChance = tonumber(chanceStr) or 0
+          sources[#sources + 1] = {
+            kind = obj.kind,
+            name = obj.name,
+            key = obj.id,
+            pins = pins,
+            w = rawChance > 0 and (rawChance / 10000) or 0.5,
+          }
         end
       end
     end
   end
 
-  local skin = d.skin[itemId]
-  if skin then
-    local seen = {}
-    for npcStr, map, chance in skin:gmatch("(%d+)%.(%d+)~?(%d*)") do
-      local npc = tonumber(npcStr)
-      if tonumber(map) == mapId and not seen[npc] then
-        seen[npc] = true
-        local b = getBeast(npc)
-        local pins = b and onMap(b.pins, mapId)
+  local skinRefs = data.skin[itemId]
+  if skinRefs then
+    local seenNpcs = {}
+    for npcStr, mapStr, chanceStr in skinRefs:gmatch("(%d+)%.(%d+)~?(%d*)") do
+      local npcId = tonumber(npcStr)
+      if tonumber(mapStr) == mapId and not seenNpcs[npcId] then
+        seenNpcs[npcId] = true
+        local beast = getBeast(npcId)
+        local pins = beast and filterPinsByMap(beast.pins, mapId)
         if pins and #pins > 0 then
-          -- the share of skinnings that give the item (1 when the data has no figure)
-          local w = tonumber(chance) and tonumber(chance) / 10000 or 1
-          out[#out + 1] = { kind = "skin", name = b.name, key = -npc, npc = npc, pins = pins, w = w }
+          local chance = tonumber(chanceStr)
+          sources[#sources + 1] = {
+            kind = "skin",
+            name = beast.name,
+            key = -npcId,
+            npc = npcId,
+            pins = pins,
+            w = chance and (chance / 10000) or 1,
+          }
         end
       end
     end
   end
-  return out
+
+  return sources
 end
 
--- Zones (map ids) where the item can be gathered.
-function G.Maps(itemId)
-  local seen, list = {}, {}
-  local d = data()
-  if not d then return list end
-  local function add(m)
-    if not seen[m] then seen[m] = true; list[#list + 1] = m end
-  end
-  local nodes = d.nodes[itemId]
-  if nodes then
-    for ref in nodes:gmatch("[^,]+") do
-      local o = getObject(tonumber(ref:match("^(%d+)")))
-      if o then for _, p in ipairs(o.pins) do add(p.m) end end
+function Gather.Maps(itemId)
+  local seenMaps, mapList = {}, {}
+  local data = getGatherData()
+  if not data then return mapList end
+
+  local function addMap(mapId)
+    if not seenMaps[mapId] then
+      seenMaps[mapId] = true
+      mapList[#mapList + 1] = mapId
     end
   end
-  local skin = d.skin[itemId]
-  if skin then
-    for _, map in skin:gmatch("(%d+)%.(%d+)") do add(tonumber(map)) end
+
+  local nodeRefs = data.nodes[itemId]
+  if nodeRefs then
+    for ref in nodeRefs:gmatch("[^,]+") do
+      local obj = getObject(tonumber(ref:match("^(%d+)")))
+      if obj then
+        for _, pin in ipairs(obj.pins) do addMap(pin.m) end
+      end
+    end
   end
-  table.sort(list)
-  return list
+
+  local skinRefs = data.skin[itemId]
+  if skinRefs then
+    for _, mapStr in skinRefs:gmatch("(%d+)%.(%d+)") do
+      addMap(tonumber(mapStr))
+    end
+  end
+
+  table.sort(mapList)
+  return mapList
 end
 
--- Item ids that can be gathered on the given map (nil = anywhere).
-function G.Items(mapId)
-  local d = data()
-  local out = {}
-  if not d then return out end
-  for id in pairs(d.names) do
-    if not mapId or #G.Sources(mapId, id) > 0 then out[#out + 1] = id end
+function Gather.Items(mapId)
+  local data = getGatherData()
+  local itemIds = {}
+  if not data then return itemIds end
+
+  for itemId in pairs(data.names) do
+    if not mapId or #Gather.Sources(mapId, itemId) > 0 then
+      itemIds[#itemIds + 1] = itemId
+    end
   end
-  return out
+  return itemIds
 end
 
-function G.ItemName(itemId)
-  return data() and data().names[itemId] or nil
+function Gather.ItemName(itemId)
+  local data = getGatherData()
+  return data and data.names[itemId] or nil
 end
