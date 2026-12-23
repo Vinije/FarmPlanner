@@ -5,7 +5,7 @@ local Spinner = {}
 FP.Spinner = Spinner
 
 local DOT_COUNT = 8
-local BLOB_TEXTURE = "Interface\AddOns\FarmPlanner\Media\Blob.tga"
+local BLOB_TEXTURE = "Interface\\AddOns\\FarmPlanner\\Media\\Blob.tga"
 local STEP_INTERVAL_SEC = 0.09
 
 function Spinner.Create(parent, size)
