@@ -112,7 +112,9 @@ function UI.RenderDetails()
   local isEditing = isListsMode and state.editing
 
   frame.mapButton:SetEnabled(hasArea and not isEditing)
+  frame.mapButton:SetText("Mark on Map")
   frame.goButton:SetEnabled(hasArea and not isEditing)
+  frame.goButton:SetText("Go to Area")
 
   local isRunning = UI.SessionRunning()
   frame.startButton:SetText(isRunning and "Stop Session" or "Start Session")
@@ -434,14 +436,14 @@ function UI.BuildResults(frame)
     if not area then return end
     UI.PushToMap()
     Map.OpenZone(area.mapId)
-  end, "Show on the world map: opens the map at the selected area and marks it.", nil, FP.Theme.TEX.MARK_ICON)
+  end, "Show on the world map: opens the map at the selected area and marks it.", true, FP.Theme.TEX.MARK_ICON)
 
   frame.goButton = createActionButton(1, "Navigate", UI.StartNavigation, function()
     if state.mode == "lists" then
       return "Plan farm list: go to the selected stop of the plan. When it is done the next stop is planned from where you are and navigation starts by itself. Uses your navigation addon (Shortest Path Forever, TomTom or the map pin)."
     end
     return "Navigate: sends the selected place to your navigation addon (Shortest Path Forever, TomTom or the map pin, see Settings > General). The session starts when you arrive."
-  end, nil, FP.Theme.TEX.NAVIGATE_ICON)
+  end, true, FP.Theme.TEX.NAVIGATE_ICON)
 
   frame.startButton = createActionButton(2, "Start Session", function()
     if UI.SessionRunning() then FP.Session.Stop() else UI.StartSessionHere() end

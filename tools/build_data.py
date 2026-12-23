@@ -1,12 +1,14 @@
-"""Merges ForeverDB.net's shipped data into FarmPlanner's baked data (Data/*.lua).
+"""Builds FarmPlanner's Data/*.lua completely from scratch from ForeverDB.net, LootCodex, LootInsight and
+ForeverItemFinder (Items.lua). Does NOT read back old Data/*.lua files.
 
 Usage: python tools/build_data.py [path to ForeverDB\\Data]
 
-The Forever Item Finder data (GPL-3.0) baked earlier is the base layer: it is read back from Data/ and never loses an
-entry. ForeverDB.net's data (GPL-3.0 with attribution; community counts CC BY-SA 4.0) is merged on top and rewrites
-Data/DropData.lua, SpawnData.lua, MobLevels.lua, ItemNames.lua, VendorData.lua and GatherData.lua (points are added, none
-removed), plus MarketData.lua (auction house snapshot) and RecipeData.lua (professions) from scratch.
-Running it again with the same inputs gives the same files.
+Upstream addons are expected to sit next to ForeverDB in the same AddOns folder:
+  - ForeverDB/Data/*.lua
+  - LootCodex/LootCodexDB_Forever.lua
+  - LootInsight/core/DungeonDatabaseData.lua & WorldDatabaseData.lua
+  - ForeverItemFinder/Data/Items.lua (optional; used for item names & qualities)
+Running it again with the same inputs gives identical files.
 
 ForeverDB knows open-world drops only by creature name (Items.lua "d", LootCommunity.lua). A name is resolved to every
 creature of that name that has known spawn spots (a name shared by more than MAX_SAME_NAME is too vague and skipped).
@@ -146,12 +148,45 @@ def read_skinning(src):
     return out
 
 
+def read_item_finder(addons):
+    """Reads ForeverItemFinder's Items.lua (if installed) for build version and {item_id: (quality_digit, name)}."""
+    candidates = [
+        os.path.join(addons, "ForeverItemFinder", "Data", "Items.lua"),
+        os.path.join(addons, "ForeverItemFinder", "Items.lua"),
+    ]
+    path = next((p for p in candidates if os.path.isfile(p)), None)
+    if not path:
+        print("ForeverItemFinder Items.lua not found, skipped.")
+        return "?", {}
+    text = read(path)
+    m = re.search(r'D\.build\s*=\s*"([^"]+)"', text)
+    if_build = m.group(1) if m else "?"
+    out = {}
+    for line in text.splitlines():
+        if ":" not in line or line.startswith("--") or line.startswith("local ") or line.startswith("D."):
+            continue
+        parts = line.split(":", 10)
+        if len(parts) == 11 and parts[0].isdigit() and parts[2].isdigit():
+            item_id = int(parts[0])
+            qual = parts[2][:1]
+            name = parts[10].strip()
+            if name and not JUNK.match(name):
+                out[item_id] = (qual, name)
+    print("ForeverItemFinder build %s: %d items read" % (if_build, len(out)))
+    return if_build, out
+
+
 def build_gather(src, fdb_build, header, spawn):
     """Adds ForeverDB's herb, ore and skinning points to the baked GatherData.lua; nothing already there is removed.
     Skinning entries are "npc.map~chance" (chance in 1/10000) when LootCodex knows how often the beast gives the item."""
-    text = read(os.path.join(DATA, "GatherData.lua"))
-    nodes, skin, names = pairs(section(text, "nodes")), pairs(section(text, "skin")), pairs(section(text, "names"))
-    objects, beasts = pairs(section(text, "objects")), pairs(section(text, "beasts"))
+    gather_path = os.path.join(DATA, "GatherData.lua")
+    if os.path.isfile(gather_path):
+        text = read(gather_path)
+        nodes, skin, names = pairs(section(text, "nodes")), pairs(section(text, "skin")), pairs(section(text, "names"))
+        objects, beasts = pairs(section(text, "objects")), pairs(section(text, "beasts"))
+    else:
+        nodes, skin, names = {}, {}, {}
+        objects, beasts = {}, {}
     g_t = read(os.path.join(src, "Gather.lua"))
 
     kinds = {}
@@ -222,7 +257,13 @@ def build_gather(src, fdb_build, header, spawn):
             continue
         for npc in kind["npc"]:
             if npc not in beasts:
-                continue
+                if npc in spawn and spawn[npc][1]:
+                    beasts[npc] = spawn[npc][0] + "|" + ";".join(
+                        "%d:%s" % (mp, spawn[npc][1][mp]) for mp in sorted(spawn[npc][1])
+                    )
+                    stats["beasts"] += 1
+                else:
+                    continue
             name, spots = beasts[npc].split("|", 1)
             known = spotset([spots])
             fresh = {}
@@ -250,7 +291,7 @@ def build_gather(src, fdb_build, header, spawn):
         for npc, rate in rows:
             if npc in beasts:
                 maps = [int(p.split(":")[0]) for p in beasts[npc].split("|", 1)[1].split(";") if ":" in p]
-            elif rate >= 1 and npc in spawn and spawn[npc][1]:
+            elif rate > 0 and npc in spawn and spawn[npc][1]:
                 maps = sorted(spawn[npc][1])
                 beasts[npc] = spawn[npc][0] + "|" + ";".join("%d:%s" % (mp, spawn[npc][1][mp]) for mp in maps)
                 stats["beasts"] += 1
@@ -272,7 +313,7 @@ def build_gather(src, fdb_build, header, spawn):
         out += ["[%d]=%s,\n" % (i, q(tbl[i])) for i in sorted(tbl)]
     out.append("},\n}\n")
     write("GatherData.lua", out)
-    return stats
+    return stats, beasts
 
 
 def build_market(src, header, wanted):
@@ -373,40 +414,26 @@ def main():
     items_t = read(os.path.join(src, "Items.lua"))
     fdb_build = re.search(r"build (\d[\d.]*\d)", items_t.split("\n", 1)[0]).group(1)
 
-    # ---- the baked base layer ---------------------------------------------------------------------------------------
-    spawn_t = read(os.path.join(DATA, "SpawnData.lua"))
-    m = re.search(r"Item Finder data \(build ([^,]*),", spawn_t.split("\n", 1)[0])
-    if_build = m.group(1) if m else "?"
+    # ---- from-scratch base (no old Data/*.lua files read) ----------------------------------------------------------
+    addons = os.path.dirname(os.path.dirname(os.path.abspath(src)))
+    if_build, if_items = read_item_finder(addons)
     spawn = {}  # npc -> [name, {map: encoded spots}]
-    refs = {}  # "@npc" in a baked row: it stands where that creature stands
-    for npc, raw in pairs(spawn_t).items():
-        name, spots = raw.split("|", 1)
-        parts = [p for p in spots.split(";") if p]
-        spawn[npc] = [name, dict((int(a), b) for a, b in (p.split(":", 1) for p in parts if not p.startswith("@")))]
-        refs[npc] = [int(p[1:]) for p in parts if p.startswith("@")]
-
-    drops_t = read(os.path.join(DATA, "DropData.lua"))
-    prio = {}  # (item, npc) -> (rank, chance in hundredths of a percent)
+    refs = {}
+    prio = {}   # (item, npc) -> (rank, chance in hundredths of a percent)
 
     def put(item, npc, chance, rank):
         cur = prio.get((item, npc))
         if cur is None or rank < cur[0] or (rank == cur[0] and chance > cur[1]):
             prio[(item, npc)] = (rank, chance)
 
-    for item, lst in pairs(section(drops_t, "items")).items():
-        for part in lst.split(","):
-            npc, c = part.split("~")
-            put(item, int(npc), int(c), 4)
-    world = dict((int(a), int(b)) for a, b in re.findall(r"^\[(\d+)\]=(\d+),$", section(drops_t, "world"), re.M))
-
-    levels = pairs(read(os.path.join(DATA, "MobLevels.lua")))
-    item_names = pairs(read(os.path.join(DATA, "ItemNames.lua")))
-    vend_t = read(os.path.join(DATA, "VendorData.lua"))
-    v_items = dict((i, [int(n) for n in s.split(",") if n]) for i, s in pairs(section(vend_t, "items")).items())
-    v_names = pairs(section(vend_t, "names"))
-    v_npcs = pairs(section(vend_t, "npcs"))
-    base = (len(prio), len(spawn), len(levels), len(item_names), len(v_npcs))
-    base_items = set(i for i, _ in prio)
+    world = {}
+    levels = {}
+    item_names = {i: qd + nm for i, (qd, nm) in if_items.items()}
+    v_items = {}
+    v_names = {}
+    v_npcs = {}
+    base = (0, 0, 0, len(item_names), 0)
+    base_items = set()
 
     # ---- ForeverDB: creatures (names, spawn spots, levels) ------------------------------------------------------------
     def add_spawn(npc, name, by_map):
@@ -472,6 +499,7 @@ def main():
             if not (idx.isdigit() and npc.isdigit() and name):
                 continue
             npc = int(override.get(idx, npc))
+            npc = npc if npc >= 800000000 else (900000000 + npc)
             boss_npc[int(idx)] = npc
             info.setdefault("names", {})[npc] = name
             dungeon_bosses += 1
@@ -538,10 +566,11 @@ def main():
             for sid in [int(s) for s in srcs.split(",") if s]:
                 nm, kind, items = sources.get(sid, (None, None, []))
                 if kind == "boss":
-                    info["bosses"][len(info["bosses"]) + 1] = sid
-                    info["names"][sid] = nm
+                    synth_id = sid if sid >= 800000000 else (900000000 + sid)
+                    info["bosses"][len(info["bosses"]) + 1] = synth_id
+                    info["names"][synth_id] = nm
                     for item in items:
-                        put(item, sid, 100, 6)
+                        put(item, synth_id, 100, 6)
         alias = {"stockade": "stormwindstockade", "lowerblackrockspire": "blackrockspire",
                  "upperblackrockspire": "blackrockspire"}
         for jname, srcs in journal_list:
@@ -554,12 +583,13 @@ def main():
                 nm, kind, items = sources.get(sid, (None, None, []))
                 if kind != "trash":
                     continue
-                info.setdefault("trash", set()).add(sid)
-                add_spawn(sid, nm, info["by_map"])
+                synth_id = sid if sid >= 800000000 else (900000000 + sid)
+                info.setdefault("trash", set()).add(synth_id)
+                add_spawn(synth_id, nm, info["by_map"])
                 if info["lv"][0] > 0:
-                    levels.setdefault(sid, "%d-%d|0" % info["lv"])
+                    levels.setdefault(synth_id, "%d-%d|0" % info["lv"])
                 for item in items:
-                    put(item, sid, 100, 6)
+                    put(item, synth_id, 100, 6)
                 trash_mobs += 1
     for iid, info in instances.items():
         for npc, name in info.get("names", {}).items():
@@ -670,8 +700,25 @@ def main():
     cq = {}  # item -> quality digit from LootCodex
     codex = os.path.join(addons, "LootCodex", "LootCodexDB_Forever.lua")
     if os.path.isfile(codex):
-        text = read(codex)
-        text = text[:text.find("\nLootCodexDB_Names")] if "\nLootCodexDB_Names" in text else text
+        full_codex = read(codex)
+        names_pos = full_codex.find("\nLootCodexDB_Names")
+        if names_pos >= 0:
+            by_norm_inst = {norm(i["name"]): iid for iid, i in instances.items()}
+            names_end = full_codex.find("\n}\n", names_pos)
+            names_chunk = full_codex[names_pos:names_end if names_end >= 0 else len(full_codex)]
+            for nid_s, nm_s, zn_s in re.findall(r'\[(\d+)\]\s*=\s*\{' + STR + r',' + STR, names_chunk):
+                nid = int(nid_s)
+                if nid in spawn and spawn[nid][1]:
+                    continue
+                iid = by_norm_inst.get(norm(unq(zn_s)))
+                if iid is not None and instances[iid].get("by_map"):
+                    info = instances[iid]
+                    add_spawn(nid, unq(nm_s), info["by_map"])
+                    info.setdefault("trash", set()).add(nid)
+                    if info["lv"][0] > 0:
+                        levels.setdefault(nid, "%d-%d|0" % info["lv"])
+                    stats["codex_dungeon_trash"] = stats.get("codex_dungeon_trash", 0) + 1
+        text = full_codex[:names_pos] if names_pos >= 0 else full_codex
         npc = None
         for line in text.split("\n"):
             h = re.match(r"^    \[(\d+)\] = \{", line)
@@ -696,13 +743,25 @@ def main():
     if os.path.isfile(insight):
         for line in read(insight).split("\n"):
             h = re.match(r"^\s*\[(\d+)\]=\{name=", line)
-            d = re.search(r'[,{]drop="([^"]*)"', line) if h else None
-            if not d or int(h.group(1)) in codex_npcs or int(h.group(1)) not in spawn:
+            if not h:
+                continue
+            npc_id = int(h.group(1))
+            lv_m = re.search(r'[,{]level=(\d+)', line)
+            if lv_m and npc_id not in levels:
+                lv = int(lv_m.group(1))
+                if lv > 0:
+                    cls_m = re.search(r'[,{]class="([^"]*)"', line)
+                    cls = cls_m.group(1) if cls_m else "normal"
+                    rank_bit = 1 if ("elite" in cls or cls in ("worldboss", "rareelite")) else 0
+                    levels[npc_id] = "%d-%d|%d" % (lv, lv, rank_bit)
+                    stats["insight_levels"] = stats.get("insight_levels", 0) + 1
+            d = re.search(r'[,{]drop="([^"]*)"', line)
+            if not d or npc_id in codex_npcs or npc_id not in spawn:
                 continue
             item = 0
             for tok in d.group(1).split("."):
                 item += int(tok, 36)
-                put(item, int(h.group(1)), 100, 7)
+                put(item, npc_id, 100, 7)
                 stats["insight"] = stats.get("insight", 0) + 1
     else:
         print("LootInsight not found, skipped:", insight)
@@ -762,7 +821,21 @@ def main():
     head = [header, "local _, FP = ...\n"]
 
     recipes = build_recipes(src, header, item_names)
-    gather = build_gather(src, fdb_build, header, spawn)
+    gather, beasts = build_gather(src, fdb_build, header, spawn)
+    # Ensure every skinnable beast in GatherData has a spawn entry (e.g. 249224 Child of Tortolla in Mount Hyjal 2482).
+    if isinstance(beasts, dict):
+        for npc_id, raw in beasts.items():
+            if "|" not in raw:
+                continue
+            bname, bspots = raw.split("|", 1)
+            by_map = {}
+            for part in bspots.split(";"):
+                if ":" in part:
+                    mp, pts = part.split(":", 1)
+                    if mp.isdigit() and pts:
+                        by_map[int(mp)] = pts
+            if by_map:
+                add_spawn(npc_id, bname, by_map)
     market = build_market(src, header, set(item_names))
 
     out = head + ["FP.DropData = {\nitems = {\n"]
@@ -776,7 +849,7 @@ def main():
 
     out = head + ["-- [npcId] = \"name|map:xyxy;map:xyxy\" (same base64 per-mille format as VendorData)\n", "FP.SpawnData = {\n"]
     kept = 0
-    for npc in sorted(set(n for _, n in prio)):
+    for npc in sorted(set(n for _, n in prio) | set(beasts)):
         if npc in spawn and spawn[npc][1]:
             name, maps = spawn[npc]
             out.append("[%d]=%s,\n" % (npc, q(name + "|" + ";".join("%d:%s" % (mp, maps[mp]) for mp in sorted(maps)))))

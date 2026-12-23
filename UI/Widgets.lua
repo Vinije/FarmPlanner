@@ -249,13 +249,16 @@ function Widgets.ActionButton(parent, text, x, y, width, height, onClick, toolti
   button.label:SetFontObject("GameFontNormalSmall")
   button:SetText(text)
 
-  local iconSize = Theme.TEX.ACTION_ICON_SIZE * 2.3
+  local iconPad = 6 -- padding around the icon (higher = smaller icon, more breathing room)
+  local captionGap = 4 -- space between the bottom of the icon and the label text
+  local iconSize = (Theme.TEX.ACTION_ICON_SIZE * 2.3) - (iconPad * 2)
+
   button.glyph = button:CreateTexture(nil, "ARTWORK")
   button.glyph:SetSize(iconSize, iconSize)
   button.glyph:SetPoint("CENTER", 0, 0)
 
   button.caption = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  button.caption:SetPoint("TOP", button.glyph, "BOTTOM", 0, 2)
+  button.caption:SetPoint("TOP", button.glyph, "BOTTOM", 0, -captionGap)
   button.caption:SetTextColor(unpack(Theme.TEXT_MUTED))
 
   local baseSetText = button.SetText

@@ -1,4 +1,4 @@
-local ADDON_NAME, FP = ...
+﻿local ADDON_NAME, FP = ...
 
 local function printChat(message)
   DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. message)
@@ -103,7 +103,7 @@ local function registerMinimapButton()
   local dataObject = ldb:NewDataObject("FarmPlanner", {
     type = "launcher",
     text = FP.NAME,
-    icon = "Interface\AddOns\FarmPlanner\Media\MinimapLogo.tga",
+    icon = "Interface\\AddOns\\FarmPlanner\\Media\\Logo.tga",
     OnClick = function(_, button)
       if button == "RightButton" then
         FP.Map.Clear()
