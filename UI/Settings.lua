@@ -231,8 +231,6 @@ function Settings.Create(parent)
   areaCat:cycle("Border glow", "edgeGlow", RouteView.GLOWS, function(i) return RouteView.GLOWS[i].name end,
     "The soft light around the border.")
   addRouteCheck(areaCat, "Show labels and numbers", "areaLabels", "Names on the world map and numbers on the preview.")
-  addRouteCheck(areaCat, "Dim zone map behind the window", "backdrop",
-    "Draws a faint, colourless map of the selected zone behind the whole window. Off keeps every page one flat dark colour.")
   areaCat:column()
   areaCat:heading("Colours")
   areaCat:cycle("Colour mode", "areaMode", RouteView.AREA_MODES, function(i) return RouteView.AREA_MODES[i] end,
@@ -268,6 +266,10 @@ function Settings.Create(parent)
     "Left-click the button to open the planner, right-click to clear the map marks. Drag it to move it around the minimap.")
 
   generalCat:heading("Session window")
+  generalCat:check("Auto-start farm session on arrival (within 70 yd)",
+    function() return FP.DB.Get().autoStartSession ~= false end,
+    function(enabled) FP.DB.Get().autoStartSession = enabled end,
+    "When on, reaching within 70 yards of any navigated farming destination (including stops in a farm list, excluding vendors) automatically starts the farming session.")
   generalCat:check("Count quest experience in sessions",
     function() return FP.DB.Get().countQuestXP == true end,
     function(enabled) FP.DB.Get().countQuestXP = enabled or nil end,

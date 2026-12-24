@@ -8,7 +8,7 @@ local state, searchState, ANYWHERE = UI.state, UI.search, UI.ANYWHERE
 
 UI.MODES = {
   { key = "items", text = "Items", header = "Item or reagent:", tip = "Find where to get an item." },
-  { key = "lists", text = "Farm Lists", header = "Farm list:", tip = "Plan and edit your lists of items to farm." },
+  { key = "lists", text = "TODO Lists", header = "TODO list:", tip = "Plan and edit your TODO lists (items, recipes, or quests)." },
   { key = "npcs", text = "NPCs", header = "NPC:", tip = "Find a vendor, trainer, quest giver or creature by name and go to it." },
 }
 
@@ -214,7 +214,7 @@ function UI.RunDiscovery()
 end
 
 -- ---------------------------------------------------------------------------
--- Farm list dropdown helpers
+-- TODO list dropdown helpers
 -- ---------------------------------------------------------------------------
 function UI.ListEntries(filterText)
   local entries = { { id = "new", newList = true } }
@@ -262,7 +262,10 @@ end
 function UI.PlanList()
   Jobs.Cancel(state.searchJob)
   state.searchJob, state.areaIdx = nil, 1
-  if #Plan.Needs(true) == 0 then
+  local list = Plan.ActiveList()
+  local hasNeeds = #Plan.Needs(true) > 0
+  local hasObjectives = list and list.objectives and #list.objectives > 0
+  if not hasNeeds and not hasObjectives then
     state.result = nil
     UI.RenderDetails()
     UI.PushToMap()
@@ -279,7 +282,7 @@ function UI.PlanList()
     if UI.RefreshResults then UI.RefreshResults() end
     UI.RenderDetails()
     UI.PushToMap()
-  end, "Planning the farm list...")
+  end, "Planning the TODO list...")
 end
 
 function UI.EditList(enableEdit)

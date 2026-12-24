@@ -1,5 +1,7 @@
 ﻿local ADDON_NAME, FP = ...
 
+_G.FP = FP
+
 local function printChat(message)
   DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. message)
 end

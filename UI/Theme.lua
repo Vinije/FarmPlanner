@@ -84,8 +84,8 @@ FP.Theme.TEX = {
   SEARCH_ICON = "Interface\\Common\\UI-Searchbox-Icon",
   ARROW_PREFIX = "Interface\\Buttons\\UI-SpellbookIcon-",
 
-  EDIT_ICON = "Interface\\Icons\\INV_Feather_05",
-  DONE_ICON = "Interface\\RaidFrame\\ReadyCheck-Ready",
+  EDIT_ICON = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\Edit.tga",
+  DONE_ICON = "Interface\\AddOns\\FarmPlanner\\Media\\Icons\\Done.tga",
   ICONS = "Interface\\Icons\\",
   LIST_ICON = "Interface\\Icons\\INV_Scroll_03",
   NOTE_ICON = "Interface\\Icons\\INV_Misc_Note_01",

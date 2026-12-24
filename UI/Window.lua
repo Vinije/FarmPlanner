@@ -59,16 +59,41 @@ end
 local function buildBusyIndicator(frame)
   local anchor = frame.preview or frame -- fallback to main frame if preview isn't exposed
 
+  -- Idle world map background shown when there is nothing to display in the preview
+  local idleFrame = CreateFrame("Frame", nil, anchor)
+  idleFrame:SetAllPoints(anchor)
+  idleFrame:SetFrameLevel(anchor:GetFrameLevel() + 10)
+  idleFrame:EnableMouse(false)
+  idleFrame:Hide()
+
+  local idleBg = idleFrame:CreateTexture(nil, "BACKGROUND")
+  idleBg:SetAllPoints()
+  idleBg:SetTexture("Interface\\AddOns\\FarmPlanner\\media\\world.tga")
+
+  local idleDim = idleFrame:CreateTexture(nil, "BORDER")
+  idleDim:SetAllPoints()
+  idleDim:SetColorTexture(0, 0, 0, 0.35)
+
+  local idleText = idleFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  idleText:SetPoint("CENTER", idleFrame, "CENTER", 0, 0)
+  idleText:SetWidth(math.max(180, (anchor:GetWidth() or 300) - 40))
+  idleText:SetJustifyH("CENTER")
+  idleText:SetText("")
+
+  frame.previewIdleBg = idleFrame
+  frame.previewIdleText = idleText
+
   local overlay = CreateFrame("Frame", nil, anchor)
   overlay:SetAllPoints(anchor)
   overlay:SetFrameLevel(anchor:GetFrameLevel() + 90)
   overlay:EnableMouse(false) -- set to true if you want to block clicks on the map while busy
+  overlay:SetAlpha(0)
   overlay:Hide()
 
   -- Azeroth world map background for the boat animation
   local bg = overlay:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
-  bg:SetTexture("Interface\\AddOns\\FarmPlanner\\media\\World.tga")
+  bg:SetTexture("Interface\\AddOns\\FarmPlanner\\media\\world.tga")
 
   -- Subtle dark tint so the dotted route, boat icon, and status text stand out clearly
   local dim = overlay:CreateTexture(nil, "BORDER")
@@ -93,20 +118,69 @@ local function buildBusyIndicator(frame)
   frame.busySpinner = anim
   frame.busyText = text
 
-  local pollFrame = CreateFrame("Frame", nil, frame)
+  local FADE_IN_SPEED = 5.0  -- ~0.20s to fully fade in
+  local FADE_OUT_SPEED = 3.0 -- ~0.33s to fully fade out
+  local currentAlpha = 0
   local shownLabel
-  pollFrame:SetScript("OnUpdate", function()
-    if Jobs.Count() > 0 then
+
+  local function getIdleMessage()
+    local hasAreas = state.result and state.result.areas and #state.result.areas > 0
+    if state.mode == "lists" then
+      if hasAreas then return nil end
+      local hasList = state.item and state.item.list ~= nil
+      if not hasList then
+        return "Select a TODO list to preview its route."
+      end
+      return "Add an item or quest objective to this TODO list to preview it on the map."
+    end
+    if not hasAreas and state.item == nil then
+      return "Select an item or zone to preview farming spots."
+    end
+    return nil
+  end
+
+  local shownIdleMsg
+  local pollFrame = CreateFrame("Frame", nil, frame)
+  pollFrame:SetScript("OnUpdate", function(_, elapsed)
+    local isBusy = Jobs.Count() > 0
+    local idleMsg = (not isBusy) and getIdleMessage() or nil
+
+    -- Show the world map background when not busy and nothing is displayed in the preview
+    if idleMsg then
+      if not idleFrame:IsShown() then idleFrame:Show() end
+      if idleMsg ~= shownIdleMsg then
+        idleText:SetText(idleMsg)
+        shownIdleMsg = idleMsg
+      end
+    elseif idleFrame:IsShown() then
+      idleFrame:Hide()
+      idleText:SetText("")
+      shownIdleMsg = nil
+    end
+
+    if isBusy then
       local label = Jobs.Label() or "Working..."
-      if not overlay:IsShown() then overlay:Show() end
+      if not overlay:IsShown() then
+        currentAlpha = 0
+        overlay:SetAlpha(0)
+        overlay:Show()
+      end
       if label ~= shownLabel then
         text:SetText(label)
         shownLabel = label
       end
+      if currentAlpha < 1 then
+        currentAlpha = math.min(1, currentAlpha + elapsed * FADE_IN_SPEED)
+        overlay:SetAlpha(currentAlpha)
+      end
     elseif overlay:IsShown() then
-      overlay:Hide()
-      text:SetText("")
-      shownLabel = nil
+      currentAlpha = math.max(0, currentAlpha - elapsed * FADE_OUT_SPEED)
+      overlay:SetAlpha(currentAlpha)
+      if currentAlpha <= 0 then
+        overlay:Hide()
+        text:SetText("")
+        shownLabel = nil
+      end
     end
   end)
 end
@@ -247,6 +321,11 @@ local function buildWindow()
     UI.HideDropdown()
   end)
   frame:SetScript("OnShow", function() onWindowShow(frame) end)
+
+  -- Always keep the dim zone map behind the window enabled
+  if FP.RouteView and FP.RouteView.Settings then
+    FP.RouteView.Settings().backdrop = true
+  end
 
   local db = getDb()
   state.filter = db.filter or {}

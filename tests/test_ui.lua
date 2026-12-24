@@ -368,7 +368,7 @@ test("the mode drop-down switches between items, farm lists and the best gold / 
   UI.ShowLists()
   RUN_JOBS()
   eq(UI.state.mode, "lists")
-  contains(frame.itemHeader:GetText(), "Farm list")
+  contains(frame.itemHeader:GetText(), "TODO list")
 
   local entries = UI.ListEntries("")
   ok(entries[1].newList and entries[2].list, "New list first, then the existing lists")
@@ -478,6 +478,54 @@ test("the session history deletes a session with its trash button", function()
 
   FP.History.Toggle()
   FP.DB.Get().sessions = savedSessions
+end)
+
+
+test("Shift-clicked recipe link creates a TODO list with its reagents", function()
+  local savedRecipes = FP.RecipeData
+  FP.RecipeData = { [9003] = "111|Alchemy|Test Potion|1|10|2|9001:2,9002:1" }
+  FP.Plan.ClearNeeds()
+
+  local list = FP.Plan.FromLink("|cffffffff|Hspell:111|h[Test Potion]|h|r")
+  ok(list ~= nil, "FromLink creates a list for a recipe spell link")
+  eq(list.name, "Test Potion", "list is named after the recipe")
+  eq(FP.Plan.NeedTarget(9001), 2, "reagent 9001 added")
+  eq(FP.Plan.NeedTarget(9002), 1, "reagent 9002 added")
+
+  FP.RecipeData = savedRecipes
+  FP.DB.Get().farmLists, FP.DB.Get().activeList = {}, nil
+end)
+
+test("Shift-clicked quest link creates a TODO list and tracks objectives in session", function()
+  local savedCQuestLog = _G.C_QuestLog
+  _G.C_QuestLog = {
+    GetQuestObjectives = function(questId)
+      if questId == 999 then
+        return {
+          { text = "Young Wolf slain: 2/8", type = "monster", numFulfilled = 2, numRequired = 8, finished = false },
+          { text = "Silk Cloth: 0/4", type = "item", numFulfilled = 0, numRequired = 4, finished = false },
+        }
+      end
+      return {}
+    end,
+  }
+
+  local list = FP.Plan.FromLink("|cffffff00|Hquest:999:12|h[Wolf Trouble]|h|r")
+  ok(list ~= nil, "FromLink creates a list for a quest link")
+  eq(list.name, "Wolf Trouble", "list is named after the quest")
+  eq(#list.objectives, 1, "monster objective stored on list")
+  eq(list.objectives[1].cur, 2)
+  eq(list.objectives[1].req, 8)
+  eq(FP.Plan.NeedTarget(4306) ~= nil, true, "item objective added as farm need")
+
+  _G.C_QuestLog = savedCQuestLog
+  FP.DB.Get().farmLists, FP.DB.Get().activeList = {}, nil
+end)
+
+test("idle preview overlay and always-on dim zone map backdrop are initialized", function()
+  ok(UI.frame.previewIdleBg ~= nil, "idle world map frame exists")
+  ok(UI.frame.previewIdleText ~= nil, "idle helper text exists")
+  eq(FP.RouteView.Settings().backdrop, true, "dim zone map backdrop is always enabled")
 end)
 
 local _, failed = test_summary()

@@ -936,7 +936,131 @@ end
 
 -- /farm <item name or link>: opens the window on that item across the whole world.
 function Plan.Search(text)
+  if type(text) == "string" and (text:find("|Hquest:") or text:find("|Hspell:") or text:find("|Henchant:")) then
+    local list = Plan.FromLink(text)
+    if list and FP.UI and FP.UI.ShowLists then
+      FP.UI.ShowLists()
+      return
+    end
+  end
   withResolvedItem(text, function(item)
     FP.UI.ShowItem(item)
   end)
+end
+
+
+-- ---------------------------------------------------------------------------
+-- Shift-click link support: /farm [quest or recipe link] and UI input
+-- ---------------------------------------------------------------------------
+local function findRecipeBySpellId(spellId)
+  if not (FP.RecipeData and spellId) then return nil end
+  for outItemId, raw in pairs(FP.RecipeData) do
+    for row in raw:gmatch("[^;]+") do
+      local spell, profession, name, skill, _, yieldCount, reagentStr =
+        row:match("^(%d+)|([^|]*)|([^|]*)|(%d+)|(%d+)|(%d+)|(.*)$")
+      if tonumber(spell) == spellId then
+        local reagents = {}
+        for reagentId, qty in reagentStr:gmatch("(%d+):(%d+)") do
+          reagents[#reagents + 1] = { id = tonumber(reagentId), n = tonumber(qty) }
+        end
+        return {
+          outItemId = outItemId,
+          spell = spellId,
+          profession = profession,
+          name = name,
+          skill = tonumber(skill),
+          count = math.max(1, tonumber(yieldCount)),
+          reagents = reagents,
+        }
+      end
+    end
+  end
+  return nil
+end
+
+local function readQuestObjectives(questId)
+  local objectives = {}
+  if _G.C_QuestLog and _G.C_QuestLog.GetQuestObjectives then
+    local ok, list = pcall(_G.C_QuestLog.GetQuestObjectives, questId)
+    if ok and type(list) == "table" then
+      for _, obj in ipairs(list) do
+        objectives[#objectives + 1] = {
+          text = obj.text or "",
+          type = obj.type or "event",
+          numFulfilled = obj.numFulfilled or 0,
+          numRequired = obj.numRequired or 1,
+          finished = obj.finished and true or false,
+        }
+      end
+    end
+  end
+  return objectives
+end
+
+-- Creates or populates a TODO list from a Shift-clicked quest, recipe/spell, or item link.
+function Plan.FromLink(link, targetListId)
+  if type(link) ~= "string" then return nil end
+
+  -- Quest link: |Hquest:questId:level|h[Quest Name]|h
+  local questIdStr, questName = link:match("|Hquest:(%d+)[^|]*|h%[(.-)%]|h")
+  if questIdStr then
+    local questId = tonumber(questIdStr)
+    local list = (targetListId and Plan.GetList(targetListId)) or Plan.NewList(questName ~= "" and questName or ("Quest " .. questId))
+    Plan.SetActive(list.id)
+    if targetListId and questName ~= "" then Plan.RenameList(list.id, questName) end
+
+    local objs = readQuestObjectives(questId)
+    list.objectives = {}
+    local addedItems = 0
+    for _, obj in ipairs(objs) do
+      if obj.type == "item" or obj.type == "object" then
+        local nameOnly = (obj.text or ""):match("^(.-):%s*%d+/%d+") or obj.text
+        local item = nameOnly and nameOnly ~= "" and Plan.FindItem(nameOnly)
+        if item then
+          local missing = math.max(1, (obj.numRequired or 1) - (obj.numFulfilled or 0))
+          Plan.SetNeed(item.id, math.max(Plan.OwnedCount(item.id) + missing, obj.numRequired or 1))
+          addedItems = addedItems + 1
+        end
+      end
+      if obj.type == "monster" or obj.type == "event" or obj.type == "log" or obj.type == "reputation" then
+        list.objectives[#list.objectives + 1] = {
+          text = obj.text,
+          kind = obj.type,
+          cur = obj.numFulfilled or 0,
+          req = obj.numRequired or 1,
+          finished = obj.finished,
+        }
+      end
+    end
+    if FP.Session and FP.Session.SetObjectives then
+      FP.Session.SetObjectives(list.objectives)
+    end
+    printChat(string.format("TODO list \"%s\" ready (%d item(s), %d objective(s)).", list.name, addedItems, #list.objectives))
+    return list
+  end
+
+  -- Recipe / spell link: |Hspell:id|h[Name]|h or |Henchant:id|h[Name]|h
+  local spellIdStr, spellName = link:match("|Hspell:(%d+)[^|]*|h%[(.-)%]|h")
+  if not spellIdStr then
+    spellIdStr, spellName = link:match("|Henchant:(%d+)[^|]*|h%[(.-)%]|h")
+  end
+  if spellIdStr then
+    local spellId = tonumber(spellIdStr)
+    local recipe = findRecipeBySpellId(spellId)
+    local listName = (recipe and recipe.name ~= "" and recipe.name) or (spellName ~= "" and spellName) or ("Recipe " .. spellId)
+    local list = (targetListId and Plan.GetList(targetListId)) or Plan.NewList(listName)
+    Plan.SetActive(list.id)
+    if targetListId then Plan.RenameList(list.id, listName) end
+    if recipe then
+      for _, r in ipairs(recipe.reagents) do
+        Plan.AddNeed(r.id, r.n)
+      end
+      printChat(string.format("TODO list \"%s\" created with %d reagent(s).", list.name, #recipe.reagents))
+    else
+      printChat(string.format("TODO list \"%s\" created (no reagent recipe found for spell %d).", list.name, spellId))
+    end
+    return list
+  end
+
+  return nil
 end

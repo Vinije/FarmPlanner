@@ -401,8 +401,19 @@ local function buildShoppingLines(state, area)
     end
   end
 
-  lines[#lines + 1] = "|cffffd100Farm list: " .. (result.listName or "") .. "|r"
+  lines[#lines + 1] = "|cffffd100TODO list: " .. (result.listName or "") .. "|r"
   for _, item in ipairs(result.needs or {}) do lines[#lines + 1] = formatItemLine(item) end
+
+  local activeList = state.item and state.item.list and FP.Plan.GetList(state.item.list)
+  local objectives = activeList and activeList.objectives or {}
+  if #objectives > 0 then
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "|cffffd100Objectives:|r"
+    for _, obj in ipairs(objectives) do
+      local status = obj.finished and "|cff40ff40done|r" or string.format("%d/%d", obj.cur or 0, obj.req or 1)
+      lines[#lines + 1] = string.format("  %s (%s)", obj.text or "", status)
+    end
+  end
 
   lines[#lines + 1] = ""
   lines[#lines + 1] = "|cffffd100Plan|r"
@@ -448,18 +459,29 @@ function Details.Text(state, area)
 
   if state.mode == "lists" and not (state.result and state.result.shopping) then
     local list = state.item.list and FP.Plan.GetList(state.item.list)
-    local lines = { "|cffffd100Farm list: " .. state.item.name .. "|r" }
+    local lines = { "|cffffd100TODO list: " .. state.item.name .. "|r" }
     local needs = list and FP.Plan.Needs(false, list) or {}
-    if #needs == 0 then
-      lines[#lines + 1] = "This list is empty. Press the pencil at the top to add items, or use Farm Mats in a profession window or /farm need."
+    local objs = list and list.objectives or {}
+
+    if #needs == 0 and #objs == 0 then
+      lines[#lines + 1] = "This list is empty. Press the pencil at the top to add items, or Shift-click a quest/recipe."
     elseif #FP.Plan.Needs(true, list) > 0 then
-      return "|cff9d9d9dPlanning the farm list...|r"
+      return "|cff9d9d9dPlanning the TODO list...|r"
     else
       for _, need in ipairs(needs) do
         lines[#lines + 1] = string.format("%s%s  %d/%d  |cff40ff40done|r", formatItemIcon(need.id), need.name, need.owned, need.target)
       end
-      lines[#lines + 1] = ""
-      lines[#lines + 1] = "You have everything on this list. Press the pencil to change it."
+      if #objs > 0 then
+        if #needs > 0 then lines[#lines + 1] = "" end
+        lines[#lines + 1] = "|cffffd100Objectives:|r"
+        for _, obj in ipairs(objs) do
+          local status = obj.finished and "|cff40ff40done|r" or string.format("%d/%d", obj.cur or 0, obj.req or 1)
+          lines[#lines + 1] = string.format("  %s (%s)", obj.text or "", status)
+        end
+      else
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = "You have everything on this list. Press the pencil to change it."
+      end
     end
     return table.concat(lines, "\n")
   end

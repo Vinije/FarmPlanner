@@ -444,12 +444,42 @@ end
 -- ---------------------------------------------------------------------------
 -- Arrival detection
 -- ---------------------------------------------------------------------------
-function Session.HasArrived(area)
-  if not FP.Vendors then return false end
+local AUTO_START_YARDS = 70
+
+local function distanceYardsToArea(area)
+  if not (area and FP.Vendors and FP.Vendors.PlayerPosition) then return nil end
+  local mapId, px, py = FP.Vendors.PlayerPosition()
+  if not mapId or mapId ~= area.mapId then return nil end
+
+  local tx = area.tx or area.x
+  local ty = area.ty or area.y
+  if not (tx and ty) then return nil end
+
+  if FP.Vendors.Distance then
+    local dist = FP.Vendors.Distance(mapId, px, py, area.mapId, tx, ty)
+    if dist then return dist end
+  end
+
+  -- Fallback approximation in yards when world distance helper is unavailable
+  local ZONE_ASPECT = 1.5
+  return math.sqrt(((px - tx) * ZONE_ASPECT) ^ 2 + (py - ty) ^ 2) * 1000
+end
+
+function Session.HasArrived(area, maxYards)
+  if not (area and FP.Vendors) then return false end
   local mapId, x, y = FP.Vendors.PlayerPosition()
   if not mapId or mapId ~= area.mapId then return false end
-  local dx, dy = (x - area.x) / area.rx, (y - area.y) / area.ry
-  return dx * dx + dy * dy <= 1
+
+  local dist = distanceYardsToArea(area)
+  if dist and dist <= (maxYards or AUTO_START_YARDS) then
+    return true
+  end
+
+  if area.rx and area.ry and area.rx > 0 and area.ry > 0 then
+    local dx, dy = (x - area.x) / area.rx, (y - area.y) / area.ry
+    return dx * dx + dy * dy <= 1
+  end
+  return false
 end
 
 local arrivalTicker
@@ -458,9 +488,13 @@ function Session.StartArrivalWatch()
   if not (C_Timer and C_Timer.NewTicker) then return end
   arrivalTicker = C_Timer.NewTicker(ARRIVAL_POLL_SEC, function()
     if not activeSession then return end
-    if activeSession.state == "pending" and Session.HasArrived(activeSession.area) then
+    local area = activeSession.area
+    local isVendor = area and area.kind == "vendor"
+    local autoStart = getDb().autoStartSession ~= false -- default ON
+
+    if activeSession.state == "pending" and not isVendor and autoStart and Session.HasArrived(area, AUTO_START_YARDS) then
       Session.Start()
-      Session.Announce("arrived, timer started.")
+      Session.Announce("arrived within 70 yd, timer started.")
     elseif activeSession.state == "paused"
       and activeSession.pitStop
       and activeSession.pitStop.phase == "returning"
@@ -747,6 +781,13 @@ function Session.RefreshHUD()
     string.format("Gold: %s  (%s/h)", Session.FormatMoney(snapshot.gold), Session.FormatMoney(snapshot.goldPerHour)),
     string.format("|cff9d9d9dcoin %s + vendor value %s|r", Session.FormatMoney(snapshot.money), Session.FormatMoney(snapshot.itemValue)),
   }
+  if activeSession and activeSession.objectives and #activeSession.objectives > 0 then
+    lines[#lines + 1] = "|cffffd100Objectives:|r"
+    for _, obj in ipairs(activeSession.objectives) do
+      local status = obj.finished and "|cff40ff40done|r" or string.format("%d/%d", obj.cur or 0, obj.req or 1)
+      lines[#lines + 1] = string.format("  %s (%s)", obj.text or "", status)
+    end
+  end
   if pitStop then
     lines[#lines + 1] = string.format("|cffff8040Alert: %s|r", pitStop.why)
   end
@@ -807,3 +848,10 @@ eventFrame:SetScript("OnEvent", function(_, event, message, xpReward)
     Session.OnXP(UnitXP("player"), UnitXPMax("player"))
   end
 end)
+
+function Session.SetObjectives(objectives)
+  if activeSession then
+    activeSession.objectives = objectives
+    Session.RefreshHUD()
+  end
+end

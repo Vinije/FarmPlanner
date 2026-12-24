@@ -1,156 +1,139 @@
-local _, FP = ...
-
--- Boat travel busy animation overlay for WoW: Forever (reusable across other flavors).
--- Draws a dotted route loop across the preview frame with a rotating/bobbing ship icon.
+local addonName, FP = ...
 FP.BoatAnim = FP.BoatAnim or {}
 
--- Normalized waypoints (0..1 relative to overlay BOTTOMLEFT -> TOPRIGHT).
--- Tracing a gentle figure-8 / ocean-crossing loop inside the preview window.
 local DEFAULT_WAYPOINTS = {
-  { x = 0.14, y = 0.28 },
-  { x = 0.26, y = 0.56 },
-  { x = 0.44, y = 0.72 },
-  { x = 0.64, y = 0.64 },
-  { x = 0.82, y = 0.46 },
-  { x = 0.76, y = 0.24 },
-  { x = 0.54, y = 0.20 },
-  { x = 0.34, y = 0.34 },
-  { x = 0.14, y = 0.28 },
+  { 0.16, 0.28 },
+  { 0.28, 0.20 },
+  { 0.45, 0.24 },
+  { 0.54, 0.42 },
+  { 0.68, 0.34 },
+  { 0.82, 0.46 },
+  { 0.78, 0.70 },
+  { 0.58, 0.76 },
+  { 0.44, 0.64 },
+  { 0.24, 0.72 },
+  { 0.14, 0.52 },
 }
 
--- Safe fallback candidates for ship/boat icons in Forever / Classic / Retail.
--- You can also pass a custom texture path or atlas name into FP.BoatAnim.Create(parent, opts).
-local DEFAULT_ATLAS_CANDIDATES = {
-  "Taxi_Frame_Gray",
-  "Vehicle-Air-Horde",
-  "poi-travel-boat",
-}
-
-local function trySetBoatTexture(tex, customAtlas, customTex)
-  if customTex then
-    tex:SetTexture(customTex)
-    return true
-  end
-  if customAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(customAtlas) then
-    tex:SetAtlas(customAtlas, false)
-    return true
-  end
-  if C_Texture and C_Texture.GetAtlasInfo then
-    for _, name in ipairs(DEFAULT_ATLAS_CANDIDATES) do
-      if C_Texture.GetAtlasInfo(name) then
-        tex:SetAtlas(name, false)
-        return true
-      end
-    end
-  end
-  -- Clean guaranteed built-in fallback (compass / voyage style icon)
-  tex:SetTexture("Interface\\Icons\\INV_Misc_Map02")
-  return false
-end
-
-local function buildSegmentLengths(points)
-  local lengths, total = {}, 0
-  for i = 1, #points - 1 do
-    local dx = points[i + 1].x - points[i].x
-    local dy = points[i + 1].y - points[i].y
+local function buildSegments(points)
+  local segs = {}
+  local total = 0
+  local n = #points
+  for i = 1, n do
+    local a = points[i]
+    local b = points[(i % n) + 1]
+    local dx = b[1] - a[1]
+    local dy = b[2] - a[2]
     local len = math.sqrt(dx * dx + dy * dy)
-    lengths[i] = len
+    segs[i] = { ax = a[1], ay = a[2], bx = b[1], by = b[2], dx = dx, dy = dy, len = len, startDist = total }
     total = total + len
   end
-  return lengths, total
+  return segs, total
 end
 
-local function samplePath(points, lengths, total, dist)
-  local d = dist % total
-  local acc = 0
-  for i = 1, #lengths do
-    local seg = lengths[i]
-    if d <= acc + seg or i == #lengths then
-      local t = seg > 0 and (d - acc) / seg or 0
-      local p0, p1 = points[i], points[i + 1]
-      return p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t, p1.x - p0.x, p1.y - p0.y
+local function samplePath(segs, total, dist)
+  dist = dist % total
+  for i = 1, #segs do
+    local s = segs[i]
+    if dist <= s.startDist + s.len then
+      local t = s.len > 0 and (dist - s.startDist) / s.len or 0
+      return s.ax + s.dx * t, s.ay + s.dy * t, s.dx, s.dy
     end
-    acc = acc + seg
   end
-  return points[1].x, points[1].y, 1, 0
+  local s = segs[1]
+  return s.ax, s.ay, s.dx, s.dy
+end
+
+local function lerpAngle(a, b, t)
+  local diff = (b - a + math.pi) % (2 * math.pi) - math.pi
+  return a + diff * t
 end
 
 function FP.BoatAnim.Create(parent, opts)
   opts = opts or {}
   local points = opts.waypoints or DEFAULT_WAYPOINTS
-  local speed = opts.speed or 0.22 -- normalized path units per second
-  local boatSize = opts.size or 28
-  local dotCount = opts.dotCount or 26
+  local speed = opts.speed or 0.14          -- normalized map units per second
+  local boatSize = opts.size or 45
+  local dotCount = opts.dotCount or 28
   local dotSize = opts.dotSize or 4
+  local turnSpeed = opts.turnSpeed or 8     -- radians/sec smoothing
+  local texturePath = opts.texture or "Interface\\AddOns\\FarmPlanner\\media\\boat.tga"
+  -- boat.tga points straight UP (North = +pi/2). Subtract pi/2 so SetRotation(0) faces North.
+  local headingOffset = opts.headingOffset or (-math.pi / 2)
 
-  local container = CreateFrame("Frame", nil, parent)
-  container:SetAllPoints(parent)
+  local frame = CreateFrame("Frame", nil, parent)
+  frame:SetAllPoints(parent)
 
-  -- Build dotted trail along the route
-  local lengths, total = buildSegmentLengths(points)
+  local segs, total = buildSegments(points)
+
+  -- Dotted travel trail
   local dots = {}
   for i = 1, dotCount do
-    local dot = container:CreateTexture(nil, "ARTWORK")
+    local dot = frame:CreateTexture(nil, "ARTWORK")
     dot:SetSize(dotSize, dotSize)
-    dot:SetColorTexture(1, 0.88, 0.55, 0.65)
+    dot:SetColorTexture(0.95, 0.88, 0.65, 0.35)
     dots[i] = dot
   end
 
-  local boat = container:CreateTexture(nil, "OVERLAY")
+  -- Boat texture
+  local boat = frame:CreateTexture(nil, "OVERLAY")
   boat:SetSize(boatSize, boatSize)
-  trySetBoatTexture(boat, opts.atlas, opts.texture)
-
-  local elapsedTotal = 0
-  local lastW, lastH = 0, 0
-
-  local function layoutDots(w, h)
-    for i = 1, dotCount do
-      local frac = (i - 1) / dotCount
-      local nx, ny = samplePath(points, lengths, total, frac * total)
-      dots[i]:ClearAllPoints()
-      dots[i]:SetPoint("CENTER", container, "BOTTOMLEFT", nx * w, ny * h)
-    end
+  if opts.atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(opts.atlas) then
+    boat:SetAtlas(opts.atlas, false)
+  else
+    boat:SetTexture(texturePath)
   end
 
-  container:SetScript("OnShow", function()
-    elapsedTotal = 0
-    lastW, lastH = 0, 0
-  end)
+  local progress = 0
+  local currentAngle = nil
+  local bobTime = 0
 
-  container:SetScript("OnUpdate", function(self, elapsed)
-    local w, h = self:GetWidth(), self:GetHeight()
-    if w <= 1 or h <= 1 then return end
+  local function updateLayout(dt)
+    local w = frame:GetWidth() or 0
+    local h = frame:GetHeight() or 0
+    if w <= 0 or h <= 0 then return end
 
-    if w ~= lastW or h ~= lastH then
-      lastW, lastH = w, h
-      layoutDots(w, h)
-    end
+    progress = (progress + speed * dt) % total
+    bobTime = bobTime + dt
 
-    elapsedTotal = elapsedTotal + elapsed
-    local dist = elapsedTotal * speed
-    local nx, ny, dx, dy = samplePath(points, lengths, total, dist)
-    local bob = math.sin(elapsedTotal * 5) * 2.5
-
-    boat:ClearAllPoints()
-    boat:SetPoint("CENTER", self, "BOTTOMLEFT", nx * w, ny * h + bob)
-
-    -- Point the icon in direction of travel (if texture API supports SetRotation)
-    if boat.SetRotation then
-      local angle = math.atan2(dy * h, dx * w)
-      boat:SetRotation(angle)
-    end
-
-    -- Subtle animated wake: brighten dots closest behind the boat
-    local headFrac = (dist % total) / total
+    -- Place dotted trail and fade in the wake directly behind the boat
     for i = 1, dotCount do
-      local dotFrac = (i - 1) / dotCount
-      local behind = (headFrac - dotFrac) % 1
-      local alpha = behind < 0.25 and (0.95 - behind * 2.2) or 0.30
-      dots[i]:SetAlpha(alpha)
+      local dDist = ((i - 1) / dotCount) * total
+      local dx, dy = samplePath(segs, total, dDist)
+      local dot = dots[i]
+      dot:ClearAllPoints()
+      dot:SetPoint("CENTER", frame, "BOTTOMLEFT", dx * w, dy * h)
+
+      local behind = (progress - dDist) % total
+      local wake = math.max(0, 1 - behind / (total * 0.25))
+      dot:SetAlpha(0.20 + wake * 0.70)
     end
+
+    -- Sample boat position & direction in pixel space so rotation matches screen aspect ratio
+    local x, y, vx, vy = samplePath(segs, total, progress)
+    local bob = math.sin(bobTime * 4.5) * 1.5
+    boat:ClearAllPoints()
+    boat:SetPoint("CENTER", frame, "BOTTOMLEFT", x * w, y * h + bob)
+
+    local targetAngle = math.atan2(vy * h, vx * w) + headingOffset
+    if not currentAngle then
+      currentAngle = targetAngle
+    else
+      local blend = math.min(1, dt * turnSpeed)
+      currentAngle = lerpAngle(currentAngle, targetAngle, blend)
+    end
+    boat:SetRotation(currentAngle)
+  end
+
+  frame:SetScript("OnUpdate", function(_, elapsed)
+    updateLayout(elapsed)
   end)
 
-  container.boat = boat
-  container.dots = dots
-  return container
+  frame:SetScript("OnShow", function()
+    updateLayout(0)
+  end)
+
+  frame.boat = boat
+  frame.dots = dots
+  return frame
 end

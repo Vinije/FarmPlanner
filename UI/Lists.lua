@@ -158,7 +158,7 @@ function Lists.Build(parentFrame)
 
   local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   title:SetPoint("TOPLEFT", 0, 0)
-  title:SetText("Editing farm list")
+  title:SetText("Editing TODO list")
 
   panel.name = createHintedEditBox(panel, 0, -22, Layout.DETAILS_W, "List name")
   panel.name:SetScript("OnEnterPressed", function(self)
@@ -250,5 +250,31 @@ function Lists.Build(parentFrame)
   hint:SetPoint("TOPLEFT", 0, -376)
   hint:SetWidth(Layout.DETAILS_W - 8)
   hint:SetJustifyH("LEFT")
-  hint:SetText("Search an item from any source, pick it, set the count and press Add. Press the check mark at the top when you are done.")
+  hint:SetText("Search an item, or Shift-click a quest, recipe, or item link into the box above. Press the check mark at the top when you are done.")
+end
+
+
+-- Support Shift-clicking a quest, recipe, or item link into the TODO list editor
+if hooksecurefunc and _G.ChatEdit_InsertLink then
+  hooksecurefunc("ChatEdit_InsertLink", function(link)
+    if not (editorPanel and editorPanel:IsShown() and type(link) == "string") then return end
+    if editorPanel.name and editorPanel.name:HasFocus() then
+      if link:find("|Hquest:") or link:find("|Hspell:") or link:find("|Henchant:") then
+        if FP.Plan and FP.Plan.FromLink then
+          local list = FP.Plan.FromLink(link, editedListId)
+          if list then Lists.Open(list.id) end
+        end
+      end
+    elseif editorPanel.add and editorPanel.add:HasFocus() then
+      if link:find("|Hitem:") then
+        editorPanel.add:SetText(link)
+        addItemFromInputs()
+      elseif link:find("|Hquest:") or link:find("|Hspell:") or link:find("|Henchant:") then
+        if FP.Plan and FP.Plan.FromLink then
+          local list = FP.Plan.FromLink(link, editedListId)
+          if list then Lists.Open(list.id) end
+        end
+      end
+    end
+  end)
 end

@@ -322,5 +322,61 @@ test("pit-stop triggers on full bags, pauses session to visit nearest vendor, an
   resetState()
 end)
 
+
+test("auto-start session triggers within 70 yards for non-vendor stops and respects the setting", function()
+  resetState()
+  local Session = FP.Session
+  local area = getFarmArea()
+  local tx, ty = area.tx or area.x, area.ty or area.y
+
+  -- Default ON: auto-starts when within 70 yards
+  FP.DB.Get().autoStartSession = nil
+  PLAYER.map, PLAYER.x, PLAYER.y = area.mapId, tx + 0.02, ty -- ~30 yd away (scaled 1.5 * 1000)
+  ok(Session.HasArrived(area, 70), "within 70 yards counts as arrived")
+
+  Session.Prepare(area, 4306, "Silk Cloth")
+  eq(Session.State(), "pending")
+  ADVANCE(1.0)
+  eq(Session.State(), "running", "auto-starts within 70 yards when setting is default ON")
+  Session.Stop(true)
+
+  -- Setting OFF: does not auto-start on arrival
+  FP.DB.Get().autoStartSession = false
+  Session.Prepare(area, 4306, "Silk Cloth")
+  eq(Session.State(), "pending")
+  ADVANCE(1.0)
+  eq(Session.State(), "pending", "stays pending when autoStartSession is disabled")
+  Session.Stop(true)
+
+  -- Vendor stop: never auto-starts even when setting is ON
+  FP.DB.Get().autoStartSession = true
+  local vendorArea = { kind = "vendor", mapId = area.mapId, x = tx, y = ty, tx = tx, ty = ty, rx = 0.015, ry = 0.022 }
+  Session.Prepare(vendorArea, 4306, "Silk Cloth")
+  ADVANCE(1.0)
+  eq(Session.State(), "pending", "vendor stop does not auto-start farming session")
+  Session.Stop(true)
+
+  resetState()
+end)
+
+test("session HUD displays quest kill and completion objectives", function()
+  resetState()
+  local Session = FP.Session
+  local area = getFarmArea()
+  Session.ShowHUD(true)
+  Session.StartNow(area, 0, "Defias Cleanup")
+  Session.SetObjectives({
+    { text = "Defias Bandit slain", kind = "monster", cur = 3, req = 10, finished = false },
+    { text = "Speak with Marshal Dughan", kind = "event", cur = 1, req = 1, finished = true },
+  })
+  local hudText = FarmPlannerHUD.text:GetText()
+  contains(hudText, "Objectives:", "HUD shows Objectives section")
+  contains(hudText, "Defias Bandit slain (3/10)", "HUD shows kill progress")
+  contains(hudText, "Speak with Marshal Dughan", "HUD shows event objective")
+  contains(hudText, "done", "HUD marks finished objective as done")
+  Session.Stop(true)
+  resetState()
+end)
+
 local _, failed = test_summary()
 if failed > 0 then error(failed .. " test(s) failed") end

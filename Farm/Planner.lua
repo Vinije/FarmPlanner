@@ -694,7 +694,11 @@ function Planner.FindShoppingAreas(radius, filter)
   local Data = FP.Data
   radius = radius or Planner.TYPICAL_RADIUS
   local needs = FP.Plan and FP.Plan.Needs(true) or {}
-  if #needs == 0 then return { areas = {}, items = 0 } end
+  local activeList = FP.Plan and FP.Plan.ActiveList and FP.Plan.ActiveList()
+  local objectives = activeList and activeList.objectives or {}
+  if #needs == 0 and #objectives == 0 then
+    return { areas = {}, items = 0 }
+  end
 
   local candidates, vendorsByItem, farmable, boughtFrom = {}, {}, {}, {}
   for _, need in ipairs(needs) do
@@ -913,6 +917,223 @@ function Planner.FindShoppingAreas(radius, filter)
       noSource[#noSource + 1] = {
         id = need.id, name = need.name, remaining = need.remaining, vendor = vendorsByItem[need.id],
       }
+    end
+  end
+
+  -- Helper to extract a clean NPC search term from quest objective text
+  local function extractMobQuery(text)
+    if not text or text == "" then return "" end
+    local q = text:gsub("^%d+/%d+%s+", "") -- strip leading "0/8 "
+    q = q:gsub(":%s*%d+/%d+.*$", "")        -- strip trailing ": 0/8"
+    q = q:match("^(.-)%s+slain") or q:match("^(.-)%s+killed") or q:match("^(.-)%s+defeated") or q
+    q = (q or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    return q
+  end
+
+  -- Collect all unfinished kill/event/object objectives and merge those that share a zone/area
+  local rawKillClusters = {}
+  local function resolveNpcName(c)
+    if not c then return nil end
+    if Data.GetNpcName and c.id then
+      local n = Data.GetNpcName(c.id)
+      if n and n ~= "" then return n end
+    end
+    return c.name
+  end
+
+  local function pickBestNpcMatch(query, candidates)
+    if not candidates or #candidates == 0 then return nil end
+    local qLower = query:lower()
+    -- 1. Exact case-insensitive match via Data.GetNpcName
+    for _, c in ipairs(candidates) do
+      local cname = resolveNpcName(c)
+      if cname and cname:lower() == qLower then
+        return c
+      end
+    end
+    -- 2. Substring match containing the full query via Data.GetNpcName
+    for _, c in ipairs(candidates) do
+      local cname = resolveNpcName(c)
+      if cname and cname:lower():find(qLower, 1, true) then
+        return c
+      end
+    end
+    -- 3. Fallback to first candidate
+    return candidates[1]
+  end
+
+  local function findNpcByGetNpcName(query)
+    local qLower = query:lower()
+    local exactMatch, subMatch
+    -- Scan all spawns across known zones using Data.GetNpcName
+    if Data.GetZones and Data.GetSpawns and Data.GetNpcName then
+      local seen = {}
+      for _, zone in ipairs(Data.GetZones()) do
+        local spawns = Data.GetSpawns(zone.id)
+        if spawns then
+          for npcId in pairs(spawns) do
+            if not seen[npcId] then
+              seen[npcId] = true
+              local npcName = Data.GetNpcName(npcId)
+              if npcName and npcName ~= "" then
+                local nLower = npcName:lower()
+                if nLower == qLower then
+                  exactMatch = { id = npcId, name = npcName }
+                  break
+                elseif not subMatch and nLower:find(qLower, 1, true) then
+                  subMatch = { id = npcId, name = npcName }
+                end
+              end
+            end
+          end
+        end
+        if exactMatch then break end
+      end
+    end
+    return exactMatch or subMatch
+  end
+
+  for _, obj in ipairs(objectives) do
+    if (obj.kind == "monster" or obj.kind == "event" or obj.kind == "object") and not obj.finished then
+      local mobName = extractMobQuery(obj.text)
+      if mobName ~= "" then
+        local match = findNpcByGetNpcName(mobName)
+        if not match and Data.SearchNpcs then
+          local matches = Data.SearchNpcs(mobName, 15)
+          if (not matches or #matches == 0) and mobName:find("%s") then
+            local shortName = mobName:match("(%S+%s+%S+)$")
+            if shortName then
+              local fallback = Data.SearchNpcs(shortName, 15)
+              local firstWord = mobName:match("^(%S+)"):lower()
+              local filtered = {}
+              for _, c in ipairs(fallback or {}) do
+                local cname = resolveNpcName(c)
+                if cname and cname:lower():find(firstWord, 1, true) then
+                  filtered[#filtered + 1] = c
+                end
+              end
+              matches = #filtered > 0 and filtered or nil
+            end
+          end
+          match = pickBestNpcMatch(mobName, matches)
+        end
+        if match and Data.GetNpc then
+          local info = Data.GetNpc(match.id)
+          if info and info.spots then
+            local bestMapId, bestSpots
+            for mapId, spots in pairs(info.spots) do
+              if spots and #spots > 0 and (not bestSpots or #spots > #bestSpots) then
+                bestMapId, bestSpots = mapId, spots
+              end
+            end
+            if bestMapId and bestSpots then
+              local points = {}
+              for _, pt in ipairs(bestSpots) do
+                points[#points + 1] = {
+                  x = pt.x, y = pt.y, sx = pt.x * ZONE_ASPECT_RATIO, sy = pt.y,
+                  w = 1, npc = match.id, alive = true,
+                }
+              end
+              local npcInfo = {
+                [match.id] = {
+                  id = match.id,
+                  name = info.name or mobName,
+                  p = 1, hits = 0, kills = 0, basis = "database",
+                  level = info.level, lmin = info.lmin, lmax = info.lmax,
+                  ctype = info.ctype, caster = info.caster, ranged = info.ranged,
+                  elite = info.elite,
+                },
+              }
+              local clustered = clusterPoints(points, npcInfo, radius, bestMapId, false)
+              local killArea = clustered[1]
+              if killArea then
+                rawKillClusters[#rawKillClusters + 1] = {
+                  area = killArea,
+                  mapId = bestMapId,
+                  npcId = match.id,
+                  info = info,
+                  obj = obj,
+                  mobName = info.name or mobName,
+                  points = points,
+                  npcInfo = npcInfo,
+                }
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  -- Merge kill objectives in the same mapId whose cluster centers are within overlap radius (like vendor grouping)
+  local mergedKillGroups = {}
+  local killMergeDistSq = (radius * 2.0) ^ 2
+  for _, entry in ipairs(rawKillClusters) do
+    local joined = false
+    for _, group in ipairs(mergedKillGroups) do
+      if group.mapId == entry.mapId then
+        local dx, dy = (group.x - entry.area.x) * ZONE_ASPECT_RATIO, group.y - entry.area.y
+        if dx * dx + dy * dy <= killMergeDistSq then
+          group.entries[#group.entries + 1] = entry
+          -- Re-average center
+          local count = #group.entries
+          group.x = ((group.x * (count - 1)) + entry.area.x) / count
+          group.y = ((group.y * (count - 1)) + entry.area.y) / count
+          joined = true
+          break
+        end
+      end
+    end
+    if not joined then
+      mergedKillGroups[#mergedKillGroups + 1] = {
+        mapId = entry.mapId,
+        x = entry.area.x,
+        y = entry.area.y,
+        entries = { entry },
+      }
+    end
+  end
+
+  for _, group in ipairs(mergedKillGroups) do
+    local allPoints, allNpcInfo, killItems, names = {}, {}, {}, {}
+    for _, entry in ipairs(group.entries) do
+      for _, pt in ipairs(entry.points) do allPoints[#allPoints + 1] = pt end
+      for k, v in pairs(entry.npcInfo) do allNpcInfo[k] = v end
+      names[#names + 1] = entry.mobName
+      killItems[#killItems + 1] = {
+        id = 0,
+        name = entry.mobName,
+        remaining = math.max(1, (entry.obj.req or 1) - (entry.obj.cur or 0)),
+        target = entry.obj.req or 1,
+        owned = entry.obj.cur or 0,
+        perHour = entry.area.killsPerHour or entry.area.perHour or 0,
+        hours = 0,
+        kind = "kill",
+        sources = { entry.mobName },
+      }
+    end
+
+    local clustered = clusterPoints(allPoints, allNpcInfo, radius, group.mapId, false)
+    local combinedArea = clustered[1] or group.entries[1].area
+    if combinedArea then
+      local zoneName = Data.ZoneName(group.mapId) or ("map " .. group.mapId)
+      local stopNum = #stops + 1
+      combinedArea.kind = "drop"
+      combinedArea.shopping = true
+      combinedArea.stop = stopNum
+      combinedArea.zoneName = zoneName
+      combinedArea.npc = group.entries[1].info
+      combinedArea.items = killItems
+      combinedArea.stopItems = killItems
+      combinedArea.matchCount = #killItems
+      if #killItems > 1 then
+        combinedArea.label = string.format("Stop %d: %s (%d targets)", stopNum, zoneName, #killItems)
+      else
+        combinedArea.label = string.format("Stop %d: %s (%s)", stopNum, names[1], zoneName)
+      end
+      combinedArea.btn = combinedArea.label
+      stops[#stops + 1] = { area = combinedArea, items = killItems, hours = 0 }
+      orderedAreas[#orderedAreas + 1] = combinedArea
     end
   end
 

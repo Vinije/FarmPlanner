@@ -26,13 +26,21 @@ function Follow.Stop()
 end
 
 local function isStopComplete(area)
-  for _, item in ipairs(area.stopItems or {}) do
-    local targetCount = FP.Plan.NeedTarget(item.id)
-    if targetCount and FP.Plan.OwnedCount(item.id) < targetCount then
-      return false
+  local stopItems = area.stopItems or {}
+  local hasTrackedItem = false
+
+  for _, item in ipairs(stopItems) do
+    if item.id and item.id > 0 and item.kind ~= "kill" then
+      hasTrackedItem = true
+      local targetCount = FP.Plan.NeedTarget(item.id)
+      if targetCount and FP.Plan.OwnedCount(item.id) < targetCount then
+        return false
+      end
     end
   end
-  return true
+
+  -- Only auto-advance on bag updates when the stop actually had item quotas to finish.
+  return hasTrackedItem
 end
 
 local function showPlanInWindow(planResult, activeArea)
