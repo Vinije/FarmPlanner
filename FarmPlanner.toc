@@ -65,6 +65,7 @@ UI\Settings.lua
 UI\History.lua
 UI\Modes.lua
 UI\Lists.lua
+UI\Anims\BoatAnim.lua
 UI\Window.lua
 
 Core\Main.lua

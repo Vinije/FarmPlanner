@@ -57,25 +57,55 @@ function UI.KeepFarmHidden()
 end
 
 local function buildBusyIndicator(frame)
-  frame.busy = FP.Spinner.Create(frame, 18)
-  frame.busy:SetPoint("TOPLEFT", Layout.BUSY_X, -(Layout.HEADER_H - 23))
-  frame.busy:SetFrameLevel(frame:GetFrameLevel() + 90)
-  frame.busyText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  frame.busyText:SetPoint("LEFT", frame.busy, "RIGHT", 6, 0)
+  local anchor = frame.preview or frame -- fallback to main frame if preview isn't exposed
+
+  local overlay = CreateFrame("Frame", nil, anchor)
+  overlay:SetAllPoints(anchor)
+  overlay:SetFrameLevel(anchor:GetFrameLevel() + 90)
+  overlay:EnableMouse(false) -- set to true if you want to block clicks on the map while busy
+  overlay:Hide()
+
+  -- Azeroth world map background for the boat animation
+  local bg = overlay:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetTexture("Interface\\AddOns\\FarmPlanner\\media\\World.tga")
+
+  -- Subtle dark tint so the dotted route, boat icon, and status text stand out clearly
+  local dim = overlay:CreateTexture(nil, "BORDER")
+  dim:SetAllPoints()
+  dim:SetColorTexture(0, 0, 0, 0.25)
+
+  local anim = FP.BoatAnim and FP.BoatAnim.Create(overlay) or FP.Spinner.Create(overlay, 42)
+  if not (FP.BoatAnim and anim) then
+    anim:SetPoint("CENTER", overlay, "CENTER", 0, 10)
+  end
+  anim:Show()
+
+  local text = overlay:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  if FP.BoatAnim and anim then
+    text:SetPoint("BOTTOM", overlay, "BOTTOM", 0, 12)
+  else
+    text:SetPoint("TOP", anim, "BOTTOM", 0, -8)
+  end
+  text:SetJustifyH("CENTER")
+
+  frame.busy = overlay
+  frame.busySpinner = anim
+  frame.busyText = text
 
   local pollFrame = CreateFrame("Frame", nil, frame)
   local shownLabel
   pollFrame:SetScript("OnUpdate", function()
     if Jobs.Count() > 0 then
       local label = Jobs.Label() or "Working..."
-      if not frame.busy:IsShown() then frame.busy:Show() end
+      if not overlay:IsShown() then overlay:Show() end
       if label ~= shownLabel then
-        frame.busyText:SetText(label)
+        text:SetText(label)
         shownLabel = label
       end
-    elseif frame.busy:IsShown() then
-      frame.busy:Hide()
-      frame.busyText:SetText("")
+    elseif overlay:IsShown() then
+      overlay:Hide()
+      text:SetText("")
       shownLabel = nil
     end
   end)
