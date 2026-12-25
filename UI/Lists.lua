@@ -78,6 +78,9 @@ function Lists.Open(listId)
   pendingItem = nil
   editorPanel.drop:Hide()
   Lists.Refresh()
+  if list and FP.Plan.ListSize(list) == 0 and editorPanel.add then
+    editorPanel.add:SetFocus()
+  end
 end
 
 local function addItemFromInputs()
@@ -250,31 +253,66 @@ function Lists.Build(parentFrame)
   hint:SetPoint("TOPLEFT", 0, -376)
   hint:SetWidth(Layout.DETAILS_W - 8)
   hint:SetJustifyH("LEFT")
-  hint:SetText("Search an item, or Shift-click a quest, recipe, or item link into the box above. Press the check mark at the top when you are done.")
+  hint:SetText("Search an item, or Shift-click a quest (from the Quest Log, not the Questie Tracker), recipe, or item link. Press the check mark at the top when done.")
 end
 
 
--- Support Shift-clicking a quest, recipe, or item link into the TODO list editor
-if hooksecurefunc and _G.ChatEdit_InsertLink then
-  hooksecurefunc("ChatEdit_InsertLink", function(link)
-    if not (editorPanel and editorPanel:IsShown() and type(link) == "string") then return end
-    if editorPanel.name and editorPanel.name:HasFocus() then
-      if link:find("|Hquest:") or link:find("|Hspell:") or link:find("|Henchant:") then
-        if FP.Plan and FP.Plan.FromLink then
-          local list = FP.Plan.FromLink(link, editedListId)
-          if list then Lists.Open(list.id) end
-        end
-      end
-    elseif editorPanel.add and editorPanel.add:HasFocus() then
-      if link:find("|Hitem:") then
-        editorPanel.add:SetText(link)
-        addItemFromInputs()
-      elseif link:find("|Hquest:") or link:find("|Hspell:") or link:find("|Henchant:") then
-        if FP.Plan and FP.Plan.FromLink then
-          local list = FP.Plan.FromLink(link, editedListId)
-          if list then Lists.Open(list.id) end
-        end
+-- Helper to import a quest, spell/enchant, or item link into the open TODO list editor.
+local function importLinkIntoEditor(link)
+  if not (editorPanel and editorPanel:IsShown() and type(link) == "string") then return false end
+  if link:find("|Hquest:") or link:find("|Hspell:") or link:find("|Henchant:") then
+    if FP.Plan and FP.Plan.FromLink then
+      local list = FP.Plan.FromLink(link, editedListId)
+      if list then
+        Lists.Open(list.id)
+        if FP.UI and FP.UI.RenderDetails then FP.UI.RenderDetails() end
+        printChat("imported " .. link .. " into TODO list.")
+        return true
       end
     end
+  elseif link:find("|Hitem:") then
+    editorPanel.add:SetText(link)
+    addItemFromInputs()
+    return true
+  end
+  return false
+end
+
+-- 1. Chat links / active edit box inserts
+if hooksecurefunc and _G.ChatEdit_InsertLink then
+  hooksecurefunc("ChatEdit_InsertLink", importLinkIntoEditor)
+end
+
+-- 2. Shift-clicking items/recipes from bags, professions, or loot
+if hooksecurefunc and _G.HandleModifiedItemClick then
+  hooksecurefunc("HandleModifiedItemClick", function(link)
+    if IsShiftKeyDown and IsShiftKeyDown() then
+      importLinkIntoEditor(link)
+    end
+  end)
+end
+
+-- 3. Classic Quest Log Shift-click (when no chat edit box is open, WoW does not call ChatEdit_InsertLink)
+if hooksecurefunc and _G.QuestLogTitleButton_OnClick then
+  hooksecurefunc("QuestLogTitleButton_OnClick", function(self, button)
+    if not (editorPanel and editorPanel:IsShown() and IsShiftKeyDown and IsShiftKeyDown()) then return end
+    local questIndex = self and (self.GetID and self:GetID() or self.questIndex)
+    if not questIndex or not _G.GetQuestLogTitle then return end
+    local title, level, _, isHeader, _, _, _, questID = _G.GetQuestLogTitle(questIndex)
+    if isHeader or not questID then return end
+    local link = string.format("|cffffff00|Hquest:%d:%d|h[%s]|h|r", questID, level or 0, title or "Quest")
+    importLinkIntoEditor(link)
+  end)
+end
+
+-- 4. Modern Quest Map Log Shift-click
+if hooksecurefunc and _G.QuestMapLogTitleButton_OnClick then
+  hooksecurefunc("QuestMapLogTitleButton_OnClick", function(self, button)
+    if not (editorPanel and editorPanel:IsShown() and IsShiftKeyDown and IsShiftKeyDown()) then return end
+    local questID = self and self.questID
+    if not questID then return end
+    local title = (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)) or "Quest"
+    local link = string.format("|cffffff00|Hquest:%d:0|h[%s]|h|r", questID, title)
+    importLinkIntoEditor(link)
   end)
 end

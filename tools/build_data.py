@@ -131,6 +131,124 @@ class SpotSet:
         return ";".join("%d:%s" % (mp, "".join(enc_spot(x, y) for x, y in pts[mp])) for mp in sorted(pts) if pts[mp])
 
 
+def find_cmangos_sql(addons, table_name):
+    """Finds a CMaNGOS classic-db SQL dump (either a table-specific file or a full DB dump)."""
+    candidates = [
+        os.path.join(ROOT, "tools", table_name + ".sql"),
+        os.path.join(ROOT, "tools", "classic-db.sql"),
+        os.path.join(addons, table_name + ".sql"),
+        os.path.join(addons, "classic-db", "Full_DB", table_name + ".sql"),
+        os.path.join(addons, "classic-db", "Full_DB", "classic-db.sql"),
+        os.path.join(addons, "classic-db", table_name + ".sql"),
+    ]
+    return next((p for p in candidates if os.path.isfile(p)), None)
+
+
+def read_cmangos_vendors(addons):
+    """Reads CMaNGOS classic-db npc_vendor SQL dump (if present) for (item_id, npc_id) pairs."""
+    path = find_cmangos_sql(addons, "npc_vendor")
+    if not path:
+        print("CMaNGOS npc_vendor SQL not found, skipped.")
+        return []
+    text = read(path)
+    pairs_out = []
+    # Matches INSERT INTO `npc_vendor` (...) VALUES (entry, item, ...), ...;
+    for block in re.findall(r"INSERT INTO\s+`?npc_vendor`?\s*(?:\([^)]*\))?\s*VALUES\s*(.+?);", text, re.S | re.I):
+        for entry_s, item_s in re.findall(r"\(\s*(\d+)\s*,\s*(\d+)\s*,", block):
+            pairs_out.append((int(item_s), int(entry_s)))
+    print("CMaNGOS npc_vendor: %d (item, npc) pairs read from %s" % (len(pairs_out), path))
+    return pairs_out
+
+
+def read_cmangos_levels(addons):
+    """Reads CMaNGOS classic-db creature_template SQL dump (if present) for {npc_id: 'min-max|rank'}.
+    Only used to backfill creatures that have no level info from ForeverDB / LootInsight.
+    """
+    path = find_cmangos_sql(addons, "creature_template")
+    if not path:
+        print("CMaNGOS creature_template SQL not found, skipped.")
+        return {}
+    text = read(path)
+    out = {}
+    # Match INSERT statements that specify column names so column ordering changes don't break parsing.
+    for cols_s, block in re.findall(
+        r"INSERT INTO\s+`?creature_template`?\s*\(([^)]+)\)\s*VALUES\s*(.+?);",
+        text, re.S | re.I
+    ):
+        cols = [c.strip().strip("`").lower() for c in cols_s.split(",")]
+        if not all(k in cols for k in ("entry", "minlevel", "maxlevel")):
+            continue
+        i_entry = cols.index("entry")
+        i_min = cols.index("minlevel")
+        i_max = cols.index("maxlevel")
+        i_rank = cols.index("rank") if "rank" in cols else None
+        max_idx = max(i_entry, i_min, i_max, i_rank or 0)
+        for row in re.findall(r"\(([^()]+)\)", block):
+            vals = [v.strip() for v in re.split(r",(?=(?:[^']*'[^']*')*[^']*$)", row)]
+            if len(vals) <= max_idx:
+                continue
+            if not (vals[i_entry].isdigit() and vals[i_min].isdigit() and vals[i_max].isdigit()):
+                continue
+            npc_id = int(vals[i_entry])
+            lo, hi = int(vals[i_min]), int(vals[i_max])
+            if lo <= 0 or hi < lo:
+                continue
+            rank = int(vals[i_rank]) if (i_rank is not None and vals[i_rank].isdigit()) else 0
+            out[npc_id] = "%d-%d|%d" % (lo, hi, rank)
+    print("CMaNGOS creature_template: %d creature levels read from %s" % (len(out), path))
+    return out
+
+
+def read_questie_objects(src, item_names, known):
+    """Reads ForeverDB/Data/QuestQuestie.lua (if present) for world-object quest spawns
+    like [630588]="Rotflesh Mushroom|165ga91 165ghzb" and maps them to matching item IDs
+    by exact lowercase name (so GatherData.lua gets nodes/objects for quest pickups).
+    Returns {item_id: [(obj_id, obj_name, {map_id: encoded_spots})]}.
+    """
+    path = os.path.join(src, "QuestQuestie.lua")
+    if not os.path.isfile(path):
+        return {}
+    text = read(path)
+    # Build lowercase item-name -> [item_id, ...] index from known + item_names.
+    name_to_items = {}
+    for iid, nm in known.items():
+        if nm:
+            name_to_items.setdefault(nm.lower(), set()).add(iid)
+    for iid, qnm in item_names.items():
+        nm = qnm[1:] if len(qnm) > 1 and qnm[0].isdigit() else qnm
+        if nm:
+            name_to_items.setdefault(nm.lower(), set()).add(iid)
+
+    out = {}
+    found_objs = 0
+    # Matches [objId]="Name|spot1 spot2 ..." anywhere in QuestQuestie.lua
+    for obj_s, raw in re.findall(r'^\[(\d+)\]=' + STR + r',?$', text, re.M):
+        raw = unq(raw)
+        if "|" not in raw:
+            continue
+        obj_name, spots_s = raw.split("|", 1)
+        obj_name = obj_name.strip()
+        if not obj_name or not spots_s.strip():
+            continue
+        # Only accept lines whose space-separated tokens look like base-36 encoded coordinates.
+        tokens = spots_s.split()
+        if not all(re.match(r"^[0-9a-z]{6,9}$", tok) for tok in tokens):
+            continue
+        by_map = {}
+        for tok in tokens:
+            v = int(tok, 36)
+            mp, x, y = v // 10 ** 6, (v % 10 ** 6) // 1000, v % 1000
+            if 0 < mp < 10000 and 0 <= x <= 1000 and 0 <= y <= 1000:
+                by_map[mp] = by_map.get(mp, "") + enc_spot(x, y)
+        if not by_map:
+            continue
+        found_objs += 1
+        for iid in name_to_items.get(obj_name.lower(), ()):
+            out.setdefault(iid, []).append((int(obj_s), obj_name, by_map))
+    print("QuestQuestie.lua: %d object spawn entries parsed, matched %d quest/object items" % (found_objs, len(out)))
+    return out
+
+
 def read_skinning(src):
     """LootCodex's skinning tables: {item: [(npc, chance in percent)]}; empty when LootCodex is not installed."""
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(src))), "LootCodex", "LootCodexDB_Forever.lua")
@@ -176,7 +294,7 @@ def read_item_finder(addons):
     return if_build, out
 
 
-def build_gather(src, fdb_build, header, spawn):
+def build_gather(src, fdb_build, header, spawn, quest_objects=None):
     """Adds ForeverDB's herb, ore and skinning points to the baked GatherData.lua; nothing already there is removed.
     Skinning entries are "npc.map~chance" (chance in 1/10000) when LootCodex knows how often the beast gives the item."""
     gather_path = os.path.join(DATA, "GatherData.lua")
@@ -303,6 +421,23 @@ def build_gather(src, fdb_build, header, spawn):
             chance[npc] = max(1, int(round(rate * 100)))
         if keys:
             skin[item] = ",".join("%d.%d%s" % (n, mp, "~%d" % chance[n] if n in chance else "") for n, mp in keys)
+
+    if quest_objects:
+        qobj_added = 0
+        for item_id, rows in quest_objects.items():
+            existing_refs = [int(r.split("~")[0]) for r in nodes.get(item_id, "").split(",") if r]
+            for obj_id, obj_name, by_map in rows:
+                encoded = ";".join("%d:%s" % (mp, by_map[mp]) for mp in sorted(by_map))
+                if obj_id not in objects:
+                    objects[obj_id] = "%s|quest|%s" % (obj_name, encoded)
+                    stats["objects"] += 1
+                if obj_id not in existing_refs:
+                    nodes[item_id] = ",".join(x for x in (nodes.get(item_id), "%d~10000" % obj_id) if x)
+                    existing_refs.append(obj_id)
+                    qobj_added += 1
+                names.setdefault(item_id, obj_name)
+        if qobj_added:
+            print("GatherData: added %d quest world-object node link(s) from QuestQuestie.lua" % qobj_added)
 
     out = [header, "local _, FP = ...\n", "FP.GatherData = {\nnodes = {\n"]
     for title, tbl in (("nodes", None), ("skin", skin), ("names", names), ("objects", objects), ("beasts", beasts)):
@@ -793,21 +928,52 @@ def main():
     npc_rx = re.compile(r"\[(\d+)\]=\{" + STR + "," + STR + r",(\d+),([\d.]+),([\d.]+)," + STR + r",\d\}")
     fdb_npcs = dict((int(n), (unq(name), int(mp), float(x), float(y), side.lower()))
                     for n, name, _, mp, x, y, side in npc_rx.findall(ns_table(npcs_t, "npcs")))
+    # Index all NPCs that have spawn spots so vendors missing from ForeverDB's npcs table
+    # (e.g. Kyra Boucher 1275 selling Rune of Teleportation 17031) can be backfilled from qcNpc/spawn.
     new_vendors = 0
+    backfilled_vendors = 0
     for item, nums in re.findall(r"\[(\d+)\]=\{([\d,]*)\}", ns_table(npcs_t, "sold")):
         item = int(item)
         if item not in known and item not in v_names:
             continue
         for npc in [int(v) for v in nums.split(",") if v][0::4]:  # npc, price, stack, limited
-            if npc not in fdb_npcs:
-                continue
             if npc not in v_npcs:
-                name, mp, x, y, side = fdb_npcs[npc]
-                v_npcs[npc] = "|".join([name, side, "%d:%s" % (mp, enc_spot(x * 10, y * 10))])
-                new_vendors += 1
+                if npc in fdb_npcs:
+                    name, mp, x, y, side = fdb_npcs[npc]
+                    v_npcs[npc] = "|".join([name, side, "%d:%s" % (mp, enc_spot(x * 10, y * 10))])
+                    new_vendors += 1
+                elif npc in spawn and spawn[npc][1]:
+                    sp_name, sp_maps = spawn[npc]
+                    encoded = ";".join("%d:%s" % (mp, sp_maps[mp]) for mp in sorted(sp_maps))
+                    v_npcs[npc] = "|".join([sp_name, "", encoded])
+                    backfilled_vendors += 1
+                else:
+                    continue
             if npc not in v_items.setdefault(item, []):
                 v_items[item].append(npc)
             v_names.setdefault(item, known.get(item, ""))
+    cmangos_added = 0
+    for item, npc in read_cmangos_vendors(addons):
+        if item not in known and item not in v_names:
+            continue
+        if npc not in v_npcs:
+            if npc in fdb_npcs:
+                name, mp, x, y, side = fdb_npcs[npc]
+                v_npcs[npc] = "|".join([name, side, "%d:%s" % (mp, enc_spot(x * 10, y * 10))])
+                new_vendors += 1
+            elif npc in spawn and spawn[npc][1]:
+                sp_name, sp_maps = spawn[npc]
+                encoded = ";".join("%d:%s" % (mp, sp_maps[mp]) for mp in sorted(sp_maps))
+                v_npcs[npc] = "|".join([sp_name, "", encoded])
+                backfilled_vendors += 1
+            else:
+                continue
+        if npc not in v_items.setdefault(item, []):
+            v_items[item].append(npc)
+            cmangos_added += 1
+        v_names.setdefault(item, known.get(item, ""))
+    if cmangos_added:
+        print("CMaNGOS npc_vendor: added %d missing (item, vendor) links" % cmangos_added)
     v_names = dict((i, n) for i, n in v_names.items() if n)
     v_items = dict((i, sorted(l)) for i, l in v_items.items() if i in v_names)
     for i in v_items:
@@ -821,7 +987,8 @@ def main():
     head = [header, "local _, FP = ...\n"]
 
     recipes = build_recipes(src, header, item_names)
-    gather, beasts = build_gather(src, fdb_build, header, spawn)
+    quest_objects = read_questie_objects(src, item_names, known)
+    gather, beasts = build_gather(src, fdb_build, header, spawn, quest_objects)
     # Ensure every skinnable beast in GatherData has a spawn entry (e.g. 249224 Child of Tortolla in Mount Hyjal 2482).
     if isinstance(beasts, dict):
         for npc_id, raw in beasts.items():
@@ -866,6 +1033,14 @@ def main():
     out.append("}\n")
     write("DungeonData.lua", out)
 
+    cmangos_lv_added = 0
+    for npc_id, lv_str in read_cmangos_levels(addons).items():
+        if npc_id not in levels and npc_id in spawn:
+            levels[npc_id] = lv_str
+            cmangos_lv_added += 1
+    if cmangos_lv_added:
+        print("CMaNGOS creature_template: backfilled %d missing creature levels" % cmangos_lv_added)
+
     out = head + ["-- npc = \"min-max|rank\" (rank 1 elite, 2 rare elite, 3 boss, 4 rare)\n", "FP.MobLevels = {\n"]
     out += ["[%d]=%s,\n" % (n, q(levels[n])) for n in sorted(levels)]
     out.append("}\n")
@@ -893,8 +1068,8 @@ def main():
     print("base: drop pairs %d, spawn npcs %d, levels %d, item names %d, vendors %d" % base)
     print("name/boss/quest drops merged:", stats)
     print("recipes %d for %d items | gather added %s | market prices per region %s" % (recipes + (gather, market)))
-    print("now: drop pairs %d (items %d), spawn npcs %d, levels %d, item names %d, vendor items %d, vendors %d (+%d new)"
-          % (len(prio), len(items_out), kept, len(levels), len(item_names), len(v_items), len(used), new_vendors))
+    print("now: drop pairs %d (items %d), spawn npcs %d, levels %d, item names %d, vendor items %d, vendors %d (+%d new, +%d backfilled from spawn)"
+          % (len(prio), len(items_out), kept, len(levels), len(item_names), len(v_items), len(used), new_vendors, backfilled_vendors))
 
     # Kills and drops players recorded with /farm export (newest saved variables, plus tools/evidence/*.txt).
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

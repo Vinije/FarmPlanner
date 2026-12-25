@@ -279,7 +279,53 @@ function UI.BuildSearch(frame)
   end)
 
   frame.itemList.render = function(row, entry)
-    if entry.list or entry.newList then return UI.RenderListRow(row, entry) end
+    if not row._fpDelBtn then
+      local delBtn = FP.Widgets.IconButton(row, "Trash", 20, -4, 0, function()
+        local listId = row._fpDelBtn and row._fpDelBtn._listId
+        if not listId then return end
+        local listObj = FP.Plan.GetList(listId)
+        local listName = (listObj and listObj.name) or "this TODO list"
+
+        local function doDelete()
+          FP.Plan.DeleteList(listId)
+          if state.item and state.item.list == listId then
+            state.item = nil
+            state.result = nil
+            state.editing = false
+          end
+          if UI.RenderDetails then UI.RenderDetails() end
+          UI.RefreshItems()
+        end
+
+        if _G.StaticPopupDialogs and _G.StaticPopup_Show then
+          _G.StaticPopupDialogs["FARMPLANNER_DELETE_LIST"] = {
+            text = "Delete this TODO list?\n\n%s",
+            button1 = YES or "Yes",
+            button2 = NO or "No",
+            OnAccept = doDelete,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+          }
+          _G.StaticPopup_Show("FARMPLANNER_DELETE_LIST", listName)
+        else
+          doDelete()
+        end
+      end, "Delete this TODO list", "RIGHT")
+      delBtn:SetFrameLevel(row:GetFrameLevel() + 5)
+      delBtn:Hide()
+      row._fpDelBtn = delBtn
+    end
+
+    if entry.list then
+      row._fpDelBtn._listId = entry.id
+      row._fpDelBtn:Show()
+      return UI.RenderListRow(row, entry)
+    end
+    row._fpDelBtn._listId = nil
+    row._fpDelBtn:Hide()
+    if entry.newList then return UI.RenderListRow(row, entry) end
     if state.mode == "npcs" then
       local roleFlags = entry.role or ""
       local iconPath = roleFlags:find("v", 1, true) and "Interface\\GossipFrame\\VendorGossipIcon"

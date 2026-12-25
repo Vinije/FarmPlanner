@@ -194,14 +194,26 @@ local function buildPages(frame)
   end
 end
 
+local function addCornerCaption(parent, btn, text)
+  local caption = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  caption:SetPoint("TOP", btn, "BOTTOM", 0, -2)
+  caption:SetJustifyH("CENTER")
+  caption:SetText(text)
+  caption:SetTextColor(0.82, 0.82, 0.82)
+  return caption
+end
+
 local function buildCornerButtons(frame)
-  local size, gap = Layout.CORNER_BTN, Layout.CORNER_GAP
-  local offsetY = -(Layout.HEADER_H - size) / 2
+  local size = Layout.CORNER_BTN
+  local gap = math.max(Layout.CORNER_GAP or 6, 18) -- extra horizontal padding for captions
+  local captionHeight = 12
+  local offsetY = -math.max(4, (Layout.HEADER_H - (size + captionHeight)) / 2)
+  local margin = (Layout.CORNER_MARGIN or 12) + 4
   local level = frame:GetFrameLevel() + 90
 
-  local closeBtn = Widgets.CloseButton(frame, -Layout.CORNER_MARGIN, offsetY, size)
+  local closeBtn = Widgets.CloseButton(frame, -margin, offsetY, size)
   local settingsBtn = Widgets.IconButton(
-    frame, "Settings", size, -(Layout.CORNER_MARGIN + size + gap), offsetY,
+    frame, "Settings", size, -(margin + size + gap), offsetY,
     function()
       if frame.settings:IsShown() then frame.selectTab("farm") else frame.selectTab("settings") end
     end,
@@ -209,11 +221,15 @@ local function buildCornerButtons(frame)
     "TOPRIGHT"
   )
   local historyBtn = Widgets.IconButton(
-    frame, "History", size, -(Layout.CORNER_MARGIN + 2 * (size + gap)), offsetY,
+    frame, "History", size, -(margin + 2 * (size + gap)), offsetY,
     function() FP.History.Toggle() end,
     "Session history: your saved farming sessions with time, drops, xp and gold, and the rate per hour. Also /farm history.",
     "TOPRIGHT"
   )
+
+  addCornerCaption(frame, historyBtn, "History")
+  addCornerCaption(frame, settingsBtn, "Settings")
+  addCornerCaption(frame, closeBtn, "Close")
 
   for _, button in ipairs({ closeBtn, settingsBtn, historyBtn }) do
     button:SetFrameLevel(level)

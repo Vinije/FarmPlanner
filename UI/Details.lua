@@ -449,10 +449,111 @@ local function buildShoppingLines(state, area)
       and ("buy it from " .. missing.vendor.vendor.name .. " in " .. Format.ZoneName(missing.vendor))
       or "no farmable source known"
     lines[#lines + 1] = string.format("|cff9d9d9d%s: %s|r", missing.name, note)
+
+    -- If this item has no farmable drop/vendor source, check if it is craftable.
+    if not missing.vendor and missing.id and FP.Plan and FP.Plan.Recipes then
+      local recipes = FP.Plan.Recipes(missing.id)
+      if recipes and #recipes > 0 then
+        local recipe = recipes[1]
+        local rNames = {}
+        for _, rg in ipairs(recipe.reagents or {}) do
+          local rName = FP.Data.GetItemInfo(rg.id, true) or ("item " .. rg.id)
+          rNames[#rNames + 1] = string.format("%dx %s", rg.n, rName)
+        end
+        lines[#lines + 1] = string.format(
+          "  |cffffd100Craftable (%s %d):|r %s",
+          recipe.profession or "Craft", recipe.skill or 0, table.concat(rNames, ", ")
+        )
+        local qty = math.max(1, missing.remaining or missing.target or recipe.count or 1)
+        lines[#lines + 1] = string.format(
+          "  |cff00ff00/farm craft %d %s|r to add its reagents",
+          qty, missing.name
+        )
+        if FP.Vendors and FP.Vendors.Nearest then
+          local recItem = FP.Plan.FindItem("Recipe: " .. missing.name)
+            or FP.Plan.FindItem("Pattern: " .. missing.name)
+            or FP.Plan.FindItem("Plans: " .. missing.name)
+            or FP.Plan.FindItem("Formula: " .. missing.name)
+            or FP.Plan.FindItem("Schematic: " .. missing.name)
+          if recItem then
+            local rows = FP.Vendors.Nearest(recItem.id, 2)
+            if rows and #rows > 0 then
+              local vNames = {}
+              for _, r in ipairs(rows) do vNames[#vNames + 1] = r.npc.name end
+              lines[#lines + 1] = string.format(
+                "  Buy |cffffffff%s|r from: %s",
+                recItem.name, table.concat(vNames, ", ")
+              )
+            end
+          end
+        end
+      end
+    end
   end
   lines[#lines + 1] = ""
   lines[#lines + 1] = "|cff9d9d9dThe buttons above are the stops in the order to visit, then other places. Press Navigate for the selected one.|r"
   return lines
+end
+
+local function findRecipeVendor(itemName)
+  if not (FP.Vendors and FP.Vendors.Nearest and itemName) then return nil, nil end
+  local recItem = FP.Plan.FindItem("Recipe: " .. itemName)
+    or FP.Plan.FindItem("Pattern: " .. itemName)
+    or FP.Plan.FindItem("Plans: " .. itemName)
+    or FP.Plan.FindItem("Formula: " .. itemName)
+    or FP.Plan.FindItem("Schematic: " .. itemName)
+  if recItem then
+    local rows = FP.Vendors.Nearest(recItem.id, 1)
+    if rows and rows[1] then
+      return recItem, rows[1]
+    end
+  end
+  return recItem, nil
+end
+
+-- Returns an array of all craftable shortcut entries for the current view (single-item search or TODO list).
+function Details.CraftInfos(state, area)
+  if not (FP.Plan and FP.Plan.Recipes) then return {} end
+
+  local infos = {}
+  if state.result and state.result.shopping then
+    for _, missing in ipairs(state.result.noSource or {}) do
+      if not missing.vendor and missing.id then
+        local recipes = FP.Plan.Recipes(missing.id)
+        if recipes and #recipes > 0 then
+          local recItem, bestVendor = findRecipeVendor(missing.name)
+          infos[#infos + 1] = {
+            itemId = missing.id,
+            name = missing.name,
+            qty = math.max(1, missing.remaining or missing.target or recipes[1].count or 1),
+            recipe = recipes[1],
+            recipeItem = recItem,
+            vendor = bestVendor,
+          }
+        end
+      end
+    end
+  elseif not area and state.item and state.item.id and state.item.id > 0 then
+    local recipes = FP.Plan.Recipes(state.item.id)
+    if recipes and #recipes > 0 then
+      local recItem, bestVendor = findRecipeVendor(state.item.name)
+      infos[#infos + 1] = {
+        itemId = state.item.id,
+        name = state.item.name,
+        qty = math.max(1, recipes[1].count or 1),
+        recipe = recipes[1],
+        recipeItem = recItem,
+        vendor = bestVendor,
+      }
+    end
+  end
+  return infos
+end
+
+-- Kept for backward compatibility: returns the first craftable shortcut entry (or nil).
+function Details.CraftInfo(state, area)
+  local infos = Details.CraftInfos(state, area)
+  return infos[1]
 end
 
 function Details.Text(state, area)
@@ -503,9 +604,50 @@ function Details.Text(state, area)
     return "|cff9d9d9dSearching drops and gathering spots...|r"
   end
   if not area then
-    return isAnywhere
-      and "|cffff8080No known vendor, drop or gathering source for this item.|r"
-      or "|cffff8080Nothing in this zone matches: no mob drop, node or vendor for this item (check your filters).|r"
+    local lines = {
+      isAnywhere
+        and "|cffff8080No known vendor, drop or gathering source for this item.|r"
+        or "|cffff8080Nothing in this zone matches: no mob drop, node or vendor for this item (check your filters).|r"
+    }
+    if state.item and state.item.id and FP.Plan and FP.Plan.Recipes then
+      local recipes = FP.Plan.Recipes(state.item.id)
+      if recipes and #recipes > 0 then
+        local recipe = recipes[1]
+        local rNames = {}
+        for _, rg in ipairs(recipe.reagents or {}) do
+          local rName = FP.Data.GetItemInfo(rg.id, true) or ("item " .. rg.id)
+          rNames[#rNames + 1] = string.format("%dx %s", rg.n, rName)
+        end
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = string.format(
+          "|cffffd100Craftable (%s %d):|r %s",
+          recipe.profession or "Craft", recipe.skill or 0, table.concat(rNames, ", ")
+        )
+        lines[#lines + 1] = string.format(
+          "Use |cff00ff00/farm craft %d %s|r to add its reagents to your farm list.",
+          math.max(1, recipe.count or 1), state.item.name
+        )
+        if FP.Vendors and FP.Vendors.Nearest then
+          local recItem = FP.Plan.FindItem("Recipe: " .. state.item.name)
+            or FP.Plan.FindItem("Pattern: " .. state.item.name)
+            or FP.Plan.FindItem("Plans: " .. state.item.name)
+            or FP.Plan.FindItem("Formula: " .. state.item.name)
+            or FP.Plan.FindItem("Schematic: " .. state.item.name)
+          if recItem then
+            local rows = FP.Vendors.Nearest(recItem.id, 3)
+            if rows and #rows > 0 then
+              local vNames = {}
+              for _, r in ipairs(rows) do vNames[#vNames + 1] = r.npc.name end
+              lines[#lines + 1] = string.format(
+                "Buy |cffffffff%s|r from: %s",
+                recItem.name, table.concat(vNames, ", ")
+              )
+            end
+          end
+        end
+      end
+    end
+    return table.concat(lines, "\n")
   end
 
   local lines

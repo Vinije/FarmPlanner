@@ -59,17 +59,40 @@ function Vendors.GetNpc(npcId)
 
   local data = getVendorData()
   local raw = data and data.npcs[npcId]
-  if not raw then return nil end
+  if raw then
+    local name, side, encodedSpots = raw:match("^([^|]*)|([^|]*)|(.*)$")
+    cached = {
+      id = npcId,
+      name = name,
+      side = side ~= "" and side or nil,
+      pins = decodeSpots(encodedSpots or ""),
+    }
+    npcCache[npcId] = cached
+    return cached
+  end
 
-  local name, side, encodedSpots = raw:match("^([^|]*)|([^|]*)|(.*)$")
-  cached = {
-    id = npcId,
-    name = name,
-    side = side ~= "" and side or nil,
-    pins = decodeSpots(encodedSpots or ""),
-  }
-  npcCache[npcId] = cached
-  return cached
+  -- Fallback: if missing from VendorData.npcs, check Data.GetNpc and only accept confirmed vendors with spots.
+  local info = FP.Data and FP.Data.GetNpc and FP.Data.GetNpc(npcId)
+  if info and info.vendor and info.spots then
+    local pins = {}
+    for mapId, pts in pairs(info.spots) do
+      for _, pt in ipairs(pts) do
+        pins[#pins + 1] = { m = mapId, x = pt.x, y = pt.y }
+      end
+    end
+    if #pins > 0 then
+      cached = {
+        id = npcId,
+        name = info.name,
+        side = nil,
+        pins = pins,
+      }
+      npcCache[npcId] = cached
+      return cached
+    end
+  end
+
+  return nil
 end
 
 function Vendors.Available()

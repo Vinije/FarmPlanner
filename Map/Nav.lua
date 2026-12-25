@@ -15,8 +15,44 @@ local PROVIDER_NAMES = {
 }
 
 local lastDestination
+local candidatePoints, candidateIdx, retryTicker = nil, 0, nil
+local MAX_RETRIES = 4
 Nav.lastError = nil
 Nav.target = nil
+
+local function isOnTaxi()
+  return _G.UnitOnTaxi and _G.UnitOnTaxi("player") == true
+end
+
+local function stopRetryWatch()
+  if retryTicker then
+    retryTicker:Cancel()
+    retryTicker = nil
+  end
+end
+
+local function buildCandidatePoints(area)
+  local list, seen = {}, {}
+  local function add(x, y)
+    if type(x) ~= "number" or type(y) ~= "number" then return end
+    local key = math.floor(x * 1000) .. ":" .. math.floor(y * 1000)
+    if seen[key] then return end
+    seen[key] = true
+    list[#list + 1] = { x = x, y = y }
+  end
+  add(area.tx or area.x, area.ty or area.y)
+  for _, pt in ipairs(area.route or {}) do
+    add(pt.x, pt.y)
+    if #list >= MAX_RETRIES + 1 then break end
+  end
+  if area.shape and area.shape.pts then
+    for _, pt in ipairs(area.shape.pts) do
+      add(pt.x, pt.y)
+      if #list >= MAX_RETRIES + 1 then break end
+    end
+  end
+  return list
+end
 
 local function printChat(message)
   DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. message)
@@ -76,39 +112,95 @@ local function buildDestinationTitle(area, item)
   return string.format("Farm %s in %s%s", itemName, FP.Data.ZoneName(area.mapId) or "the area", suffix)
 end
 
+local function trySpfNavigate(mapId, x, y, label)
+  local api = Nav.Installed()
+  if not (api and type(api.Navigate) == "function") then
+    return false, "api missing"
+  end
+  local isSame = lastDestination
+    and lastDestination.map == mapId
+    and lastDestination.x == x
+    and lastDestination.y == y
+  if lastDestination and not isSame and type(api.Cancel) == "function" then
+    pcall(api.Cancel, PROVIDER_OWNER)
+  end
+
+  local ok, result, reason = pcall(api.Navigate, PROVIDER_OWNER, mapId, x, y, label)
+  if ok and result == true then
+    lastDestination = { map = mapId, x = x, y = y }
+    FP.Map.ClearWaypoint()
+    return true, nil
+  end
+  local err = ok
+    and tostring(reason or (result == false and "refused (combat or still loading)") or result)
+    or tostring(result)
+  return false, err
+end
+
+local function startRetryWatch(area, label)
+  stopRetryWatch()
+  if not (_G.C_Timer and _G.C_Timer.NewTicker) then return end
+  if not candidatePoints or #candidatePoints <= 1 then return end
+
+  retryTicker = _G.C_Timer.NewTicker(1.0, function()
+    if not Nav.target or Nav.target.area ~= area then
+      stopRetryWatch()
+      return
+    end
+    -- Don't spam recalculations while flying on a gryphon/taxi.
+    if isOnTaxi() then return end
+
+    local failure = Nav.GuideFailed()
+    if not failure then return end
+
+    candidateIdx = candidateIdx + 1
+    if candidateIdx > #candidatePoints then
+      stopRetryWatch()
+      printChat(string.format(
+        "Shortest Path Forever found no walkable path to %s (map %s, %.1f, %.1f): %s.",
+        label or "area", tostring(area.mapId), (area.tx or area.x) * 100, (area.ty or area.y) * 100, failure
+      ))
+      return
+    end
+
+    local nextPt = candidatePoints[candidateIdx]
+    local ok = trySpfNavigate(area.mapId, nextPt.x, nextPt.y, label)
+    if ok then
+      printChat(string.format(
+        "Retrying navigation with alternate spawn point %d/%d (%.1f, %.1f).",
+        candidateIdx, #candidatePoints, nextPt.x * 100, nextPt.y * 100
+      ))
+    end
+  end)
+end
+
 function Nav.Go(area, label)
+  stopRetryWatch()
   local provider = Nav.Provider()
   local mapId, x, y = getAreaCoords(area)
   Nav.lastError = nil
 
-  if provider == "spf" then
-    local api = Nav.Installed()
-    if type(api.Navigate) == "function" then
-      local isSame = lastDestination
-        and lastDestination.map == mapId
-        and lastDestination.x == x
-        and lastDestination.y == y
-      if lastDestination and not isSame and type(api.Cancel) == "function" then
-        pcall(api.Cancel, PROVIDER_OWNER)
-      end
-
-      local ok, result, reason = pcall(api.Navigate, PROVIDER_OWNER, mapId, x, y, label)
-      if ok and result == true then
-        lastDestination = { map = mapId, x = x, y = y }
-        FP.Map.ClearWaypoint()
+  -- While on a taxi/gryphon, keep the waypoint/pin without re-triggering SPF pathfinding.
+  if provider == "spf" and not isOnTaxi() then
+    candidatePoints = buildCandidatePoints(area)
+    for i, pt in ipairs(candidatePoints) do
+      local ok, err = trySpfNavigate(mapId, pt.x, pt.y, label)
+      if ok then
+        candidateIdx = i
+        startRetryWatch(area, label)
         return PROVIDER_NAMES.spf
       end
-      Nav.lastError = ok
-        and tostring(reason or (result == false and "refused (combat or still loading)") or result)
-        or tostring(result)
+      Nav.lastError = err
     end
   end
 
-  lastDestination = nil
-  pcall(function()
-    local api = Nav.Installed()
-    if api and api.Cancel then api.Cancel(PROVIDER_OWNER) end
-  end)
+  if provider ~= "spf" then
+    lastDestination = nil
+    pcall(function()
+      local api = Nav.Installed()
+      if api and api.Cancel then api.Cancel(PROVIDER_OWNER) end
+    end)
+  end
   return FP.Map.Navigate({ mapId = mapId, tx = x, ty = y }, label, provider == "pin")
 end
 
@@ -159,6 +251,8 @@ function Nav.StartPoint(mapId, x, y)
 end
 
 function Nav.Cancel()
+  stopRetryWatch()
+  candidatePoints, candidateIdx = nil, 0
   local previous = lastDestination
   Nav.target, lastDestination = nil, nil
 

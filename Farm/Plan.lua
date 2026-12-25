@@ -465,6 +465,42 @@ function Plan.CompareLines(itemId, area)
       vendorCount
     )
   end
+
+  local recipes = Plan.Recipes(itemId)
+  if #recipes > 0 then
+    local recipe = recipes[1]
+    local rNames = {}
+    for _, rg in ipairs(recipe.reagents) do
+      rNames[#rNames + 1] = string.format("%dx %s", rg.n, getItemLabel(rg.id))
+    end
+    lines[#lines + 1] = string.format(
+      "|cffffd100Craftable (%s %d):|r %s. Use |cff00ff00/farm craft %d %s|r to farm the reagents.",
+      recipe.profession, recipe.skill or 0, table.concat(rNames, ", "),
+      math.max(1, recipe.count), getItemLabel(itemId)
+    )
+    -- Check if we know where to buy the recipe item ("Recipe: <name>", "Pattern: <name>", etc.)
+    if FP.Vendors and FP.Vendors.Nearest then
+      local itemName = getItemLabel(itemId)
+      local recItem = Plan.FindItem("Recipe: " .. itemName)
+        or Plan.FindItem("Pattern: " .. itemName)
+        or Plan.FindItem("Plans: " .. itemName)
+        or Plan.FindItem("Formula: " .. itemName)
+        or Plan.FindItem("Schematic: " .. itemName)
+      if recItem then
+        local rows = FP.Vendors.Nearest(recItem.id, 3)
+        if rows and #rows > 0 then
+          local vNames = {}
+          for _, r in ipairs(rows) do
+            vNames[#vNames + 1] = r.npc.name
+          end
+          lines[#lines + 1] = string.format(
+            "Buy |cffffffff%s|r from: %s.",
+            recItem.name, table.concat(vNames, ", ")
+          )
+        end
+      end
+    end
+  end
   return lines
 end
 
@@ -982,7 +1018,7 @@ local function readQuestObjectives(questId)
   local objectives = {}
   if _G.C_QuestLog and _G.C_QuestLog.GetQuestObjectives then
     local ok, list = pcall(_G.C_QuestLog.GetQuestObjectives, questId)
-    if ok and type(list) == "table" then
+    if ok and type(list) == "table" and #list > 0 then
       for _, obj in ipairs(list) do
         objectives[#objectives + 1] = {
           text = obj.text or "",
@@ -991,6 +1027,31 @@ local function readQuestObjectives(questId)
           numRequired = obj.numRequired or 1,
           finished = obj.finished and true or false,
         }
+      end
+      return objectives
+    end
+  end
+  -- Fallback to Classic quest log APIs when C_QuestLog.GetQuestObjectives is missing or empty.
+  if _G.GetNumQuestLogEntries and _G.GetQuestLogTitle and _G.GetQuestLogLeaderBoard then
+    local numEntries = _G.GetNumQuestLogEntries() or 0
+    for i = 1, numEntries do
+      local _, _, _, isHeader, _, _, _, qid = _G.GetQuestLogTitle(i)
+      if not isHeader and qid == questId then
+        local numObj = (_G.GetNumQuestLeaderBoards and _G.GetNumQuestLeaderBoards(i)) or 0
+        for j = 1, numObj do
+          local desc, objType, done = _G.GetQuestLogLeaderBoard(j, i)
+          if desc then
+            local cur, req = desc:match("(%d+)%s*/%s*(%d+)")
+            objectives[#objectives + 1] = {
+              text = desc,
+              type = objType or "event",
+              numFulfilled = tonumber(cur) or (done and 1 or 0),
+              numRequired = tonumber(req) or 1,
+              finished = done and true or false,
+            }
+          end
+        end
+        break
       end
     end
   end
@@ -1001,8 +1062,12 @@ end
 function Plan.FromLink(link, targetListId)
   if type(link) ~= "string" then return nil end
 
-  -- Quest link: |Hquest:questId:level|h[Quest Name]|h
+  -- Quest link: |Hquest:questId:level|h[Quest Name]|h (also handle stripped/plain |Hquest:questId)
   local questIdStr, questName = link:match("|Hquest:(%d+)[^|]*|h%[(.-)%]|h")
+  if not questIdStr then
+    questIdStr = link:match("|Hquest:(%d+)")
+    questName = link:match("%[(.-)%]") or ""
+  end
   if questIdStr then
     local questId = tonumber(questIdStr)
     local list = (targetListId and Plan.GetList(targetListId)) or Plan.NewList(questName ~= "" and questName or ("Quest " .. questId))
@@ -1014,16 +1079,25 @@ function Plan.FromLink(link, targetListId)
     list.objectives = {}
     local addedItems = 0
     for _, obj in ipairs(objs) do
+      local matchedItem = false
       if obj.type == "item" or obj.type == "object" then
-        local nameOnly = (obj.text or ""):match("^(.-):%s*%d+/%d+") or obj.text
-        local item = nameOnly and nameOnly ~= "" and Plan.FindItem(nameOnly)
+        local rawText = obj.text or ""
+        local nameOnly = rawText:match("^(.-):%s*%d+/%d+")
+          or rawText:match("^%d+/%d+%s+(.+)$")
+          or rawText
+        nameOnly = nameOnly:match("^%s*(.-)%s*$")
+        local item = nameOnly ~= "" and Plan.FindItem(nameOnly)
         if item then
-          local missing = math.max(1, (obj.numRequired or 1) - (obj.numFulfilled or 0))
-          Plan.SetNeed(item.id, math.max(Plan.OwnedCount(item.id) + missing, obj.numRequired or 1))
-          addedItems = addedItems + 1
+          matchedItem = true
+          local missing = math.max(0, (obj.numRequired or 1) - (obj.numFulfilled or 0))
+          if missing > 0 then
+            Plan.SetNeed(item.id, math.max(Plan.OwnedCount(item.id) + missing, obj.numRequired or 1))
+            addedItems = addedItems + 1
+          end
         end
       end
-      if obj.type == "monster" or obj.type == "event" or obj.type == "log" or obj.type == "reputation" then
+      -- Keep non-item objectives AND any item/object objective that couldn't be resolved to an item ID.
+      if not matchedItem then
         list.objectives[#list.objectives + 1] = {
           text = obj.text,
           kind = obj.type,
@@ -1037,6 +1111,30 @@ function Plan.FromLink(link, targetListId)
       FP.Session.SetObjectives(list.objectives)
     end
     printChat(string.format("TODO list \"%s\" ready (%d item(s), %d objective(s)).", list.name, addedItems, #list.objectives))
+    -- Notify the user about any craftable items on the list so they can farm reagents easily.
+    for itemId, targetQty in pairs(list.items) do
+      local recipes = Plan.Recipes(itemId)
+      if #recipes > 0 then
+        local itemName = getItemLabel(itemId)
+        printChat(string.format(
+          "%s is craftable (%s). Run |cff00ff00/farm craft %d %s|r to add its reagents.",
+          itemName, recipes[1].profession, targetQty, itemName
+        ))
+        if FP.Vendors and FP.Vendors.Nearest then
+          local recItem = Plan.FindItem("Recipe: " .. itemName)
+            or Plan.FindItem("Pattern: " .. itemName)
+            or Plan.FindItem("Plans: " .. itemName)
+            or Plan.FindItem("Formula: " .. itemName)
+            or Plan.FindItem("Schematic: " .. itemName)
+          if recItem then
+            local rows = FP.Vendors.Nearest(recItem.id, 2)
+            if rows and #rows > 0 then
+              printChat(string.format("Buy %s from: %s.", recItem.name, rows[1].npc.name))
+            end
+          end
+        end
+      end
+    end
     return list
   end
 
@@ -1063,5 +1161,6 @@ function Plan.FromLink(link, targetListId)
     return list
   end
 
+  printChat("FromLink: unrecognized link format.")
   return nil
 end

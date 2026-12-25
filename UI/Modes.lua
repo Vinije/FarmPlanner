@@ -124,10 +124,19 @@ function UI.SetMode(modeKey)
     state.zone = ANYWHERE
     UI.SetZoneText(ANYWHERE)
     state.keepIdx = saved and saved.areaIdx
-    local targetListId = (saved and saved.item and saved.item.list and Plan.GetList(saved.item.list))
-      and saved.item.list
-      or Plan.ActiveList().id
-    UI.SelectList(targetListId)
+    local lists = Plan.Lists and Plan.Lists() or {}
+    local savedId = saved and saved.item and saved.item.list and Plan.GetList(saved.item.list) and saved.item.list
+    local activeId = FP.DB.Get().activeList and Plan.GetList(FP.DB.Get().activeList) and FP.DB.Get().activeList
+    local targetListId = savedId or activeId or (lists[1] and lists[1].id)
+    if targetListId then
+      UI.SelectList(targetListId)
+    else
+      state.item = nil
+      state.result = nil
+      UI.SetItemText("")
+      UI.RenderDetails()
+      UI.PushToMap()
+    end
   else
     state.zone = state.zone or ANYWHERE
     UI.SetZoneText(state.zone)
@@ -300,5 +309,16 @@ end
 
 function UI.DeleteList(listId)
   Plan.DeleteList(listId)
-  UI.SelectList(Plan.ActiveList().id)
+  local lists = Plan.Lists and Plan.Lists() or {}
+  if lists[1] then
+    UI.SelectList(lists[1].id)
+  else
+    FP.DB.Get().activeList = nil
+    state.editing = false
+    state.item = nil
+    state.result = nil
+    UI.SetItemText("")
+    UI.RenderDetails()
+    UI.PushToMap()
+  end
 end
