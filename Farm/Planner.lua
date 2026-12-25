@@ -378,12 +378,39 @@ function Planner.Find(mapId, itemId, radius, filter)
   return cached
 end
 
+local function assessNearbyDanger(mapId, x, y, maxDist, playerLevel)
+  local Data = FP.Data
+  local maxDistSq = maxDist * maxDist
+  local elites, hardMobs, maxLevel = 0, 0, nil
+
+  for npcId, pts in pairs(Data.GetSpawns(mapId) or {}) do
+    local mob = Data.GetMobInfo(npcId)
+    if mob then
+      local mobMax = mob.lmax or mob.level
+      local isHard = playerLevel and mobMax and mobMax >= playerLevel + 3
+      if mob.elite or isHard then
+        for _, pt in ipairs(pts) do
+          local dx, dy = (pt.x - x) * ZONE_ASPECT_RATIO, pt.y - y
+          if dx * dx + dy * dy <= maxDistSq then
+            if mob.elite then elites = elites + 1 end
+            if isHard then hardMobs = hardMobs + 1 end
+            if mobMax and (not maxLevel or mobMax > maxLevel) then maxLevel = mobMax end
+            break
+          end
+        end
+      end
+    end
+  end
+  return elites, hardMobs, maxLevel
+end
+
 function Planner.FindGather(mapId, itemId, radius, filter)
   local Data = FP.Data
   if not FP.Gather or (filter and (filter.type or filter.style)) then
     return { areas = {}, points = 0, sources = 0 }
   end
 
+  local playerLevel = FP.Compat and FP.Compat.PlayerLevel and FP.Compat.PlayerLevel()
   local points, infoByKey = {}, {}
   for _, source in ipairs(FP.Gather.Sources(mapId, itemId)) do
     if source.kind == "skin" then
@@ -401,9 +428,17 @@ function Planner.FindGather(mapId, itemId, radius, filter)
 
     if infoByKey[source.key] then
       for _, pin in ipairs(source.pins) do
-        points[#points + 1] = {
-          x = pin.x, y = pin.y, sx = pin.x * ZONE_ASPECT_RATIO, sy = pin.y, w = source.w, npc = source.key, alive = true,
-        }
+        local nearbyElites, nearbyHard, maxLvl = assessNearbyDanger(mapId, pin.x, pin.y, 0.035, playerLevel)
+        if not (source.kind ~= "skin" and filter and filter.noElite and nearbyElites > 0) then
+          local penalty = 1.0
+          if nearbyElites > 0 then penalty = penalty * 0.2 end
+          if nearbyHard > 0 then penalty = penalty * 0.4 end
+          points[#points + 1] = {
+            x = pin.x, y = pin.y, sx = pin.x * ZONE_ASPECT_RATIO, sy = pin.y,
+            w = source.w * penalty, npc = source.key, alive = true,
+            nearbyElite = nearbyElites > 0, nearbyHard = nearbyHard > 0, maxLvl = maxLvl,
+          }
+        end
       end
     end
   end
@@ -415,7 +450,15 @@ function Planner.FindGather(mapId, itemId, radius, filter)
   end
 
   local areas = clusterPoints(points, infoByKey, radius, mapId, true)
-  for _, area in ipairs(areas) do area.kind = "gather" end
+  for _, area in ipairs(areas) do
+    area.kind = "gather"
+    local elites, hard, maxLvl = assessNearbyDanger(mapId, area.tx or area.x, area.ty or area.y, 0.05, playerLevel)
+    if elites > 0 then
+      area.eliteShare = math.max(area.eliteShare or 0, math.min(1, elites / math.max(1, area.spawns or 1)))
+    end
+    area.nearbyHard = hard > 0
+    area.maxNearbyLevel = maxLvl
+  end
   return { areas = areas, points = #points, sources = sourceCount }
 end
 
@@ -923,8 +966,7 @@ function Planner.FindShoppingAreas(radius, filter)
   -- Helper to extract a clean NPC search term from quest objective text
   local function extractMobQuery(text)
     if not text or text == "" then return "" end
-    local q = text:gsub("^%d+/%d+%s+", "") -- strip leading "0/8 "
-    q = q:gsub(":%s*%d+/%d+.*$", "")        -- strip trailing ": 0/8"
+    local q = text:gsub(":%s*%d+/%d+.*$", "")
     q = q:match("^(.-)%s+slain") or q:match("^(.-)%s+killed") or q:match("^(.-)%s+defeated") or q
     q = (q or ""):gsub("^%s+", ""):gsub("%s+$", "")
     return q

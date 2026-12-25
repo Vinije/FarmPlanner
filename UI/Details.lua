@@ -100,6 +100,14 @@ end
 
 local function buildGatherLines(area)
   local lines = buildEfficiencyLines(area)
+  if area.nearbyHard and area.maxNearbyLevel then
+    local playerLevel = FP.Compat and FP.Compat.GetPlayerLevel and FP.Compat.GetPlayerLevel()
+    lines[#lines + 1] = string.format(
+      "|cffff6040Warning:|r mobs up to level %d nearby%s",
+      area.maxNearbyLevel,
+      playerLevel and string.format(" (you are %d)", playerLevel) or ""
+    )
+  end
   lines[#lines + 1] = string.format("|cffcc66ffGathering area|r  %s", area.zoneName or Format.ZoneName(area))
   lines[#lines + 1] = string.format("%d points in this area (about %.1f expected yield)", area.spawns, area.score)
   lines[#lines + 1] = ""

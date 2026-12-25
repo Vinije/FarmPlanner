@@ -1010,6 +1010,7 @@ function Plan.FromLink(link, targetListId)
     if targetListId and questName ~= "" then Plan.RenameList(list.id, questName) end
 
     local objs = readQuestObjectives(questId)
+    list.questId = questId
     list.objectives = {}
     local addedItems = 0
     for _, obj in ipairs(objs) do

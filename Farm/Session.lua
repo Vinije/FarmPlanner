@@ -231,6 +231,7 @@ function Session.Prepare(area, itemId, itemName)
   if activeSession and activeSession.state == "running" then
     Session.Stop(true, true)
   end
+  local activeList = FP.Plan and FP.Plan.ActiveList and FP.Plan.ActiveList()
   activeSession = {
     state = "pending",
     area = area,
@@ -238,6 +239,8 @@ function Session.Prepare(area, itemId, itemName)
     itemName = itemName,
     mapId = area.mapId,
     stats = createEmptyStats(),
+    questId = activeList and activeList.questId or nil,
+    objectives = activeList and activeList.objectives or nil,
     elapsed = 0,
     startedAt = nil,
   }
@@ -828,8 +831,32 @@ eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 eventFrame:RegisterEvent("UPDATE_INVENTORY_DURABILITY")
 eventFrame:RegisterEvent("MERCHANT_CLOSED")
+pcall(eventFrame.RegisterEvent, eventFrame, "QUEST_LOG_UPDATE")
 eventFrame:SetScript("OnEvent", function(_, event, message, xpReward)
-  if event == "QUEST_TURNED_IN" then
+  if event == "QUEST_LOG_UPDATE" then
+    if activeSession and activeSession.questId and _G.C_QuestLog and _G.C_QuestLog.GetQuestObjectives then
+      local ok, list = pcall(_G.C_QuestLog.GetQuestObjectives, activeSession.questId)
+      if ok and type(list) == "table" then
+        local refreshed = {}
+        for _, obj in ipairs(list) do
+          refreshed[#refreshed + 1] = {
+            text = obj.text or "",
+            kind = obj.type or "event",
+            cur = obj.numFulfilled or 0,
+            req = obj.numRequired or 1,
+            finished = obj.finished and true or false,
+          }
+        end
+        activeSession.objectives = refreshed
+        local activeList = FP.Plan and FP.Plan.ActiveList and FP.Plan.ActiveList()
+        if activeList and activeList.questId == activeSession.questId then
+          activeList.objectives = refreshed
+        end
+        Session.RefreshHUD()
+        if FP.UI and FP.UI.RefreshProgress then FP.UI.RefreshProgress() end
+      end
+    end
+  elseif event == "QUEST_TURNED_IN" then
     Session.OnQuestTurnedIn(xpReward)
   elseif event == "CHAT_MSG_LOOT" then
     Session.OnLoot(message)
