@@ -2,17 +2,34 @@
 
 ## v4.1.0
 
-## TODO Lists
-- **Quest objectives:** Shift-clicking a quest link from the **Quest Log** (not the Questie Tracker) imports its item requirements and remaining non-item objectives directly into a TODO list. Unresolved item/object objectives are preserved instead of dropped, with fallback support for Classic quest log APIs (`GetNumQuestLogEntries`, `GetQuestLogTitle`, `GetQuestLogLeaderBoard`) and both `Name: X/Y` and `X/Y Name` objective formats
-- **Automatic Farm Mats:** craftable items with no direct drop, vendor, or gathering source now display their profession, required skill, reagents, and nearest recipe vendor (`Recipe:`, `Pattern:`, `Plans:`, `Formula:`, `Schematic:`). The **Farm Mats** button covers all craftable items on a TODO list (`Farm Mats (<N> items)`), disables as **Already on list** once all combined reagents are queued, and pairs with a **Go to Vendor** shortcut that opens the NPCs view for the recipe vendor
-- **Dropdown & editor improvements:** added a confirmation-prompted trash/delete button (matching Session History) next to each TODO list in the dropdown, stopped auto-creating an empty default `"Farm list"` when switching to TODO Lists mode or deleting the last list, and auto-focused the **Add** input when opening a new empty list
-- **Details panel:** restored the dynamic scrollbar on the details panel with automatic text-width reflow when content overflows
+## Farm lists changed to TODO Lists
+- **Quest objectives:** Shift-clicking a quest link from the **Quest Log** imports its item requirements and remaining non-item objectives directly into a TODO list - you can do this in edit mode on TODO list or via command /farm [shift click on quest in quest log or recipe]. 
+- **TODO lists now navigate to objectives/drop/gather areas and when completed navigates to next one
+- **It supports crafting recipes as part of quests - guiding you to a vendor that sells it if present
 
 ## Data update
-- **Dungeons and raids:** about 250 bosses and about 170 trash mobs (single creatures and named groups from the dungeon journal) from 34 dungeons and raids are placed at their outdoor instance entrances in `SpawnData.lua` and `DungeonData.lua`, merging entrance locations from `TravelData.lua` and `LootInsight` (`DungeonDatabaseData.lua` / `ZoneTravelData.lua`) alongside trash mob drop mappings from `LootCodex`
-- **CMaNGOS `classic-db` backfill:** added `npc_vendor` and `creature_template` SQL dump backfills to fill in missing `(item, vendor)` links as well as creature level and rank data without overriding ForeverDB measurements
-- **Quest world objects:** parsed world-object quest spawns from `QuestQuestie.lua`, decoded their base-36 coordinates, and matched them by name against `SearchNames.lua` and known items to populate `GatherData.lua` (`objects`, `nodes`, and `names` with category `"quest"`)
-- **Recipes and market prices:** refreshed profession recipes in `RecipeData.lua` (product ID, profession, skill level, yield, and reagent lists) and regional auction house snapshots in `MarketData.lua`
+This is being regularly updated and synced wuth community drops and uses ForeverDB as well as Questie, LootInsight, ForeverItemFinder and classic CMangOS DB - everything is prebaked into Data ready for use without any dependencies
+- **Dungeons and thrash mobs**
+- **CMaNGOS `classic-db` backfill
+- **Quest world objects:** parsed world-object quest spawns from Questie
+- **Recipes and market prices:** refreshed profession recipes and regional auction house snapshots
+
+- **Drop pairs**: 144499 -> 189645 (+45146)
+- **Spawn NPCs**: 3318 -> 3742 (+424)
+- **Dungeons**: 0 -> 34 (+34)
+- **Dungeon mobs**: 0 -> 2055 (+2055)
+- **Item names**: 17989 -> 19464 (+1475)
+- **Gather nodes**: 94 -> 247 (+153)
+- **Gather objects**: 92 -> 253 (+161)
+- **Skin items**: 53 -> 55 (+2)
+- **Skin beasts**: 746 -> 885 (+139)
+- **Market (eu)**: 7601 -> 7755 (+154)
+- **Market (us)**: 7593 -> 7798 (+205)
+
+## UI improvements
+- **Added world search animation on map preview with smooth transition to found areas
+- **Added possibility to delete TODO lists from the dropdown
+- **Added captions to buttons for better user experience
 
 ## Commands
 - `/farm <item name or link>` — search for an item across the world, or import a quest/recipe/spell link directly into a TODO list
@@ -33,7 +50,6 @@
 - `/farm list remove <item>` — remove `<item>` from the active farm list
 - `/farm list delete <name>` — delete the named farm list
 - `/farm list clear` — remove all items from the active farm list
-- `/farm profdebug` — print debug info for profession/crafting frame hooks and reagent detection
 
 ## v4.0.1
 

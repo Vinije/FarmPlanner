@@ -18,6 +18,7 @@ When sources disagree about one item and creature, the first of these wins:
 """
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -538,6 +539,125 @@ def build_npcs(src, header, qc_t, npcs_t, fdb_npcs, v_npcs, spawn):
     out.append("}\n")
     write("NpcData.lua", out)
     return len(ids)
+
+
+def git_show(rel_path, refs=("main", "origin/main")):
+    """Reads a file's UTF-8 text from git branch `main` (or `origin/main`). Returns (text, ref) or (None, None)."""
+    for ref in refs:
+        try:
+            res = subprocess.run(
+                ["git", "show", "%s:%s" % (ref, rel_path)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if res.returncode == 0:
+                return res.stdout, ref
+        except OSError:
+            return None, None
+    return None, None
+
+
+def count_dataset_metrics(filename, text):
+    """Returns a list of (label, count) metrics parsed from one generated Data/*.lua file."""
+    if not text:
+        return []
+    if filename == "DropData.lua":
+        items_sec = section(text, "items")
+        entries = re.findall(r"^\[(\d+)\]=" + STR + r",$", items_sec, re.M)
+        pair_count = sum(len(unq(v).split(",")) for _, v in entries if v)
+        return [("Drop items", len(entries)), ("Drop pairs", pair_count)]
+    if filename == "SpawnData.lua":
+        return [("Spawn NPCs", len(re.findall(r"^\[(\d+)\]=", text, re.M)))]
+    if filename == "DungeonData.lua":
+        mobs = set()
+        dungeons = re.findall(r"^\[(\d+)\]=\{.*mobs=" + STR, text, re.M)
+        for _, m_str in dungeons:
+            mobs.update(m_str.split())
+        return [("Dungeons", len(dungeons)), ("Dungeon mobs", len(mobs))]
+    if filename == "MobLevels.lua":
+        return [("Mob levels", len(re.findall(r"^\[(\d+)\]=", text, re.M)))]
+    if filename == "ItemNames.lua":
+        return [("Item names", len(re.findall(r"^\[(\d+)\]=", text, re.M)))]
+    if filename == "VendorData.lua":
+        items_sec = section(text, "items")
+        npcs_sec = section(text, "npcs")
+        return [
+            ("Vendor items", len(re.findall(r"^\[(\d+)\]=", items_sec, re.M))),
+            ("Vendors", len(re.findall(r"^\[(\d+)\]=", npcs_sec, re.M))),
+        ]
+    if filename == "NpcData.lua":
+        return [("Role NPCs", len(re.findall(r"^\[(\d+)\]=", text, re.M)))]
+    if filename == "RecipeData.lua":
+        rows = re.findall(r"^\[(\d+)\]=" + STR + r",$", text, re.M)
+        recipe_count = sum(len(unq(v).split(";")) for _, v in rows if v)
+        return [("Recipe items", len(rows)), ("Recipes", recipe_count)]
+    if filename == "GatherData.lua":
+        return [
+            ("Gather nodes", len(re.findall(r"^\[(\d+)\]=", section(text, "nodes"), re.M))),
+            ("Gather objects", len(re.findall(r"^\[(\d+)\]=", section(text, "objects"), re.M))),
+            ("Skin items", len(re.findall(r"^\[(\d+)\]=", section(text, "skin"), re.M))),
+            ("Skin beasts", len(re.findall(r"^\[(\d+)\]=", section(text, "beasts"), re.M))),
+        ]
+    if filename == "MarketData.lua":
+        out = []
+        for region, body in re.findall(
+            r"^(\w+)\s*=\s*\{\s*at\s*=\s*\"[^\"]*\",\s*p\s*=\s*\{\n(.*?)^\}\s*\},?$",
+            text, re.S | re.M
+        ):
+            out.append(("Market (%s)" % region, len(re.findall(r"^\[(\d+)\]=\d+,$", body, re.M))))
+        return out
+    return []
+
+
+def compare_with_main():
+    """Compares generated Data/*.lua files against `main` and prints changelog-ready numbers."""
+    files = [
+        "DropData.lua",
+        "SpawnData.lua",
+        "DungeonData.lua",
+        "MobLevels.lua",
+        "ItemNames.lua",
+        "VendorData.lua",
+        "NpcData.lua",
+        "RecipeData.lua",
+        "GatherData.lua",
+        "MarketData.lua",
+    ]
+    used_ref = None
+    rows = []
+    for fname in files:
+        new_path = os.path.join(DATA, fname)
+        if not os.path.isfile(new_path):
+            continue
+        new_text = read(new_path)
+        old_text, ref = git_show("Data/" + fname)
+        if ref and not used_ref:
+            used_ref = ref
+        old_metrics = dict(count_dataset_metrics(fname, old_text))
+        for label, new_val in count_dataset_metrics(fname, new_text):
+            old_val = old_metrics.get(label, 0)
+            diff = new_val - old_val
+            rows.append((fname, label, old_val, new_val, diff))
+
+    if not used_ref:
+        print("\n[compare] Could not read Data/*.lua from 'main' or 'origin/main' (skipped).")
+        return
+
+    print("\n=== Data Comparison vs %s ===" % used_ref)
+    for fname, label, old_val, new_val, diff in rows:
+        sign = "+" if diff > 0 else ""
+        print("  %-18s %-15s %7d -> %7d (%s%d)" % (fname, label, old_val, new_val, sign, diff))
+
+    improved = [(l, o, n, d) for _, l, o, n, d in rows if d > 0]
+    print("\n=== Changelog Snippet ===")
+    if not improved:
+        print("No dataset counts increased compared to %s." % used_ref)
+    else:
+        for label, old_val, new_val, diff in improved:
+            print("- **%s**: %d -> %d (+%d)" % (label, old_val, new_val, diff))
 
 
 def main():
@@ -1075,6 +1195,7 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import import_evidence
     import_evidence.refresh()
+    compare_with_main()
 
 
 main()
