@@ -7,4 +7,4 @@ FP.NAME = "FARM & TRAVEL ADVISOR"
 FP.PREFIX = "|cff33ff99" .. FP.NAME .. ":|r "
 
 -- Shown in the window header. Update manually alongside CHANGELOG.md on each release.
-FP.VERSION = "4.0.0"
+FP.VERSION = "4.1.0"
