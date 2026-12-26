@@ -341,7 +341,7 @@ test("discovery mode finds Best Gold/Hour and Best XP/Hour circuits and Shopping
   RUN_JOBS()
   ok(UI.state.result and #UI.state.result.areas >= 1, "ShowShoppingList populates overlapping areas")
   eq(UI.state.result.areas[1].matchCount, 2)
-  contains(UI.frame.details:GetText(), "Farm list:")
+  contains(UI.frame.details:GetText(), "TODO list:")
   contains(UI.frame.details:GetText(), "Stop 1 of")
   contains(UI.frame.summary:GetText(), "stop")
 
