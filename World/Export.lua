@@ -1,69 +1,101 @@
-local ADDON, FP = ...
+local _, FP = ...
 
--- Drop evidence: what players really killed and looted, as numbers the rate calculation can add to the
--- player's own. Written by the player with /farm export, merged and shipped by tools/import_evidence.py.
-local E = {}
-FP.Export = E
+-- Drop evidence export: formats recorded kills and drops into a compact string for SavedVariables,
+-- written by /farm export and merged offline by tools/import_evidence.py.
+local Export = {}
+FP.Export = Export
 
-local VERSION = "FPX1"
-local function number(v) return tonumber(v) or 0 end
+local FORMAT_VERSION = "FPX1"
 
-local function lookup(t, k)
-  if type(t) ~= "table" then return nil end
-  local v = t[k]
-  if v == nil then v = t[tostring(k)] end
-  return v
+local function toNumberOrZero(value)
+  return tonumber(value) or 0
 end
 
--- "FPX1;npc:kills:item.hits,item.hits;npc:kills:..." from LootInsight's recorded kills and drops. Only digits, ':',
--- ',', '.' and ';' are used, so it survives the saved-variables file unescaped.
-function E.Build()
-  local kills = _G.LootTooltipRetailNpcKills
-  local out, mobs, drops = { VERSION }, 0, 0
-  if type(kills) ~= "table" then return nil, 0, 0 end
-  local ids = {}
-  for npc, k in pairs(kills) do
-    npc = tonumber(npc)
-    if npc and number(k) > 0 then ids[#ids + 1] = npc end
+local function lookupById(tbl, key)
+  if type(tbl) ~= "table" then return nil end
+  local value = tbl[key]
+  if value == nil then
+    value = tbl[tostring(key)]
   end
-  table.sort(ids)
-  for _, npc in ipairs(ids) do
-    local k = math.floor(number(lookup(kills, npc)))
-    local hits = {}
-    local obs = lookup(_G.LootTooltipRetailObservedLoot, npc)
-    if type(obs) == "table" then
-      for item, h in pairs(obs) do
-        if tonumber(item) and tonumber(h) then hits[tonumber(item)] = tonumber(h) end
-      end
-    end
-    local per = lookup(_G.LootTooltipRetailNpcItemKills, npc)
-    if type(per) == "table" then
-      for item, h in pairs(per) do
-        if tonumber(item) and tonumber(h) then hits[tonumber(item)] = tonumber(h) end
-      end
-    end
-    local items = {}
-    for item in pairs(hits) do items[#items + 1] = item end
-    table.sort(items)
-    local parts = {}
-    for _, item in ipairs(items) do
-      local h = math.min(math.floor(hits[item]), k)
-      if h > 0 then parts[#parts + 1] = item .. "." .. h end
-    end
-    out[#out + 1] = npc .. ":" .. k .. ":" .. table.concat(parts, ",")
-    mobs, drops = mobs + 1, drops + #parts
-  end
-  return table.concat(out, ";"), mobs, drops
+  return value
 end
 
--- /farm export: stores the evidence in the saved variables (written when you reload or log out).
-function E.Run()
-  local text, mobs, drops = E.Build()
-  local say = function(s) DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. s) end
-  if not text or mobs == 0 then
-    say("nothing to export yet: no recorded kills.")
+-- Returns "FPX1;npc:kills:item.hits,item.hits;..." from LootInsight's recorded kills and drops.
+-- Uses only digits, ':', ',', '.', and ';' so it survives SavedVariables unescaped.
+function Export.Build()
+  local killsByNpc = _G.LootTooltipRetailNpcKills
+  local records, mobCount, dropCount = { FORMAT_VERSION }, 0, 0
+  if type(killsByNpc) ~= "table" then return nil, 0, 0 end
+
+  local npcIds = {}
+  for npcKey, killCount in pairs(killsByNpc) do
+    local npcId = tonumber(npcKey)
+    if npcId and toNumberOrZero(killCount) > 0 then
+      npcIds[#npcIds + 1] = npcId
+    end
+  end
+  table.sort(npcIds)
+
+  for _, npcId in ipairs(npcIds) do
+    local totalKills = math.floor(toNumberOrZero(lookupById(killsByNpc, npcId)))
+    local hitsByItem = {}
+
+    local observed = lookupById(_G.LootTooltipRetailObservedLoot, npcId)
+    if type(observed) == "table" then
+      for itemKey, hitCount in pairs(observed) do
+        local itemId, hits = tonumber(itemKey), tonumber(hitCount)
+        if itemId and hits then hitsByItem[itemId] = hits end
+      end
+    end
+
+    local perItemKills = lookupById(_G.LootTooltipRetailNpcItemKills, npcId)
+    if type(perItemKills) == "table" then
+      for itemKey, hitCount in pairs(perItemKills) do
+        local itemId, hits = tonumber(itemKey), tonumber(hitCount)
+        if itemId and hits then hitsByItem[itemId] = hits end
+      end
+    end
+
+    local itemIds = {}
+    for itemId in pairs(hitsByItem) do itemIds[#itemIds + 1] = itemId end
+    table.sort(itemIds)
+
+    local encodedItems = {}
+    for _, itemId in ipairs(itemIds) do
+      local clampedHits = math.min(math.floor(hitsByItem[itemId]), totalKills)
+      if clampedHits > 0 then
+        encodedItems[#encodedItems + 1] = itemId .. "." .. clampedHits
+      end
+    end
+
+    records[#records + 1] = npcId .. ":" .. totalKills .. ":" .. table.concat(encodedItems, ",")
+    mobCount = mobCount + 1
+    dropCount = dropCount + #encodedItems
+  end
+
+  return table.concat(records, ";"), mobCount, dropCount
+end
+
+-- Stores the exported evidence string in SavedVariables (persisted on /reload or logout).
+function Export.Run()
+  local payload, mobCount, dropCount = Export.Build()
+  local function printChat(message)
+    DEFAULT_CHAT_FRAME:AddMessage(FP.PREFIX .. message)
+  end
+
+  if not payload or mobCount == 0 then
+    printChat("nothing to export yet: no recorded kills.")
     return
   end
-  FP.DB.Get().export = { at = time and time() or 0, text = text, mobs = mobs, drops = drops }
-  say(string.format("exported %d mobs and %d drops. Type /reload (or log out) to write it to disk, then run tools/import_evidence.py.", mobs, drops))
+
+  FP.DB.Get().export = {
+    at = time and time() or 0,
+    text = payload,
+    mobs = mobCount,
+    drops = dropCount,
+  }
+  printChat(string.format(
+    "exported %d mobs and %d drops. Type /reload (or log out) to write it to disk, then run tools/import_evidence.py.",
+    mobCount, dropCount
+  ))
 end

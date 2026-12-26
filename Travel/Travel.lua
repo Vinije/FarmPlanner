@@ -1,406 +1,523 @@
-local ADDON, FP = ...
+local _, FP = ...
 
--- The built-in travel planner, used when no pathfinding addon is the navigation addon (Map/Nav.lua): suggested steps
--- from straight lines between known points (it knows nothing about walkable paths). It combines riding, flight points, boats, zeppelins, the tram
--- and your hearthstone. Nodes and links come from TravelData.lua plus the flight points you opened in game;
--- the shortest path is found with Dijkstra's algorithm over estimated seconds.
-local T = {}
-FP.Travel = T
+-- Built-in travel planner used when no pathfinding addon is active (Map/Nav.lua).
+-- Combines riding, flight points, boats, zeppelins, the tram, hearthstone, and teleports
+-- using Dijkstra's algorithm over estimated travel seconds.
+local Travel = {}
+FP.Travel = Travel
 
--- Your speed on the ground, detected every time it is asked for: on foot (7 yd/s) or the speed of the mount you are on.
--- A fast ride is 14 yd/s; when the game cannot say how fast the mount is, a slow mount (11 yd/s) is assumed.
-function T.CurrentSpeed()
-  if not (IsMounted and IsMounted()) then return 7 end
-  local _, run = GetUnitSpeed("player")
-  if type(run) == "number" and run > 7.5 then return run end
-  return 11
-end
+local ON_FOOT_SPEED = 7
+local SLOW_MOUNT_SPEED = 11
+local MOUNT_SPEED_THRESHOLD = 7.5
 
-local TAXI_SPEED, TAXI_OVERHEAD = 32, 25   -- yards per second on a flight path, plus take-off and landing
-local HEARTH_ITEM, HEARTH_CAST = 6948, 15
-local MAX_HEARTH_WAIT = 900                 -- a hearthstone on a longer cooldown is not offered
-local FALLBACK_YARDS = 1800                 -- rough size of a zone map, only used when the client cannot say
-local ISLANDS = { ["teldrassil"] = "teldrassil", ["darnassus"] = "teldrassil" }
+local TAXI_SPEED_YDS_PER_SEC = 32
+local TAXI_OVERHEAD_SEC = 25
+local HEARTHSTONE_ITEM_ID = 6948
+local HEARTHSTONE_CAST_SEC = 15
+local MAX_HEARTH_COOLDOWN_SEC = 900
+local FALLBACK_ZONE_YARDS = 1800
+local MIN_RIDE_STEP_SEC = 8
 
-local function db()
+local ISLAND_GROUPS = {
+  teldrassil = "teldrassil",
+  darnassus = "teldrassil",
+}
+
+local function getSettings()
   return FP.DB.Section("travel", { hearth = true, links = true })
 end
-T.Settings = db
+Travel.Settings = getSettings
 
-local function taxiStore()
+local function getTaxiStore()
   return FP.DB.Get().taxi
 end
 
-local function side()
-  return FP.Compat.Faction()
+local function getPlayerFaction()
+  return FP.Compat.GetFaction()
 end
 
-local function trim(s) return (s or ""):match("^%s*(.-)%s*$") end
+local function trim(text)
+  return (text or ""):match("^%s*(.-)%s*$")
+end
+
+-- Returns ground speed in yd/s: on foot (7), detected mount speed, or slow mount fallback (11).
+function Travel.CurrentSpeed()
+  if not (IsMounted and IsMounted()) then return ON_FOOT_SPEED end
+  local _, runSpeed = GetUnitSpeed("player")
+  if type(runSpeed) == "number" and runSpeed > MOUNT_SPEED_THRESHOLD then
+    return runSpeed
+  end
+  return SLOW_MOUNT_SPEED
+end
 
 -- ---------------------------------------------------------------------------
--- Learning flight points: opening a flight master's map records every discovered point exactly
+-- Flight point discovery
 -- ---------------------------------------------------------------------------
-local function learnTaxi()
+local function learnTaxiNodes()
   if not (C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and GetTaxiMapID) then return end
-  local ok, m = pcall(GetTaxiMapID)
-  if not ok or not m then return end
-  local ok2, nodes = pcall(C_TaxiMap.GetAllTaxiNodes, m)
-  if not ok2 or type(nodes) ~= "table" then return end
-  local unreachable = _G.Enum and _G.Enum.FlightPathState and _G.Enum.FlightPathState.Unreachable
-  local store = taxiStore()
-  for _, n in ipairs(nodes) do
-    if n.name and n.position and n.state ~= unreachable then
-      local x, y = n.position:GetXY()
-      store[m .. ":" .. tostring(n.nodeID or n.name)] = { name = n.name, m = m, x = x, y = y }
+  local okMap, mapId = pcall(GetTaxiMapID)
+  if not okMap or not mapId then return end
+
+  local okNodes, nodes = pcall(C_TaxiMap.GetAllTaxiNodes, mapId)
+  if not okNodes or type(nodes) ~= "table" then return end
+
+  local unreachableState = _G.Enum and _G.Enum.FlightPathState and _G.Enum.FlightPathState.Unreachable
+  local store = getTaxiStore()
+
+  for _, node in ipairs(nodes) do
+    if node.name and node.position and node.state ~= unreachableState then
+      local x, y = node.position:GetXY()
+      local key = mapId .. ":" .. tostring(node.nodeID or node.name)
+      store[key] = { name = node.name, m = mapId, x = x, y = y }
     end
   end
 end
 
-local watcher = CreateFrame and CreateFrame("Frame")
-if watcher then
-  watcher:RegisterEvent("TAXIMAP_OPENED")
-  watcher:SetScript("OnEvent", function() pcall(learnTaxi) end)
+local taxiWatcher = CreateFrame and CreateFrame("Frame")
+if taxiWatcher then
+  taxiWatcher:RegisterEvent("TAXIMAP_OPENED")
+  taxiWatcher:SetScript("OnEvent", function()
+    pcall(learnTaxiNodes)
+  end)
 end
 
 -- ---------------------------------------------------------------------------
--- Graph
+-- Graph construction & distance helpers
 -- ---------------------------------------------------------------------------
-local graph, graphKey
+local cachedGraph, cachedGraphKey
 
-local function worldOf(node)
-  local V = FP.Vendors
-  local cont, wx, wy = V.WorldPos(node.m, node.x, node.y)
+local function populateWorldCoords(node)
+  local cont, wx, wy = FP.Vendors.WorldPos(node.m, node.x, node.y)
   node.cont, node.wx, node.wy = cont, wx, wy
 end
 
-local function learnedCount()
-  local n = 0
-  for _ in pairs(taxiStore()) do n = n + 1 end
-  return n
+local function countLearnedTaxies()
+  local count = 0
+  for _ in pairs(getTaxiStore()) do
+    count = count + 1
+  end
+  return count
 end
 
-local function buildGraph()
-  local mine = side()
-  local zoneId, nameById = {}, {}
-  for _, z in ipairs(FP.Data.GetZones()) do
-    local k = z.name:lower()
-    if not zoneId[k] then zoneId[k] = z.id end
-    nameById[z.id] = z.name
+local function buildTravelGraph()
+  local faction = getPlayerFaction()
+  local zoneIdByName, zoneNameById = {}, {}
+
+  for _, zone in ipairs(FP.Data.GetZones()) do
+    local lowerName = zone.name:lower()
+    if not zoneIdByName[lowerName] then
+      zoneIdByName[lowerName] = zone.id
+    end
+    zoneNameById[zone.id] = zone.name
   end
 
-  local g = { nodes = {}, byName = {}, links = {}, nameById = nameById }
-  local learnedCont = {}
-  local function add(node)
-    worldOf(node)
-    g.nodes[#g.nodes + 1] = node
-    g.byName[node.name] = node
+  local graph = { nodes = {}, byName = {}, links = {}, nameById = zoneNameById }
+  local learnedContinents = {}
+
+  local function registerNode(node)
+    populateWorldCoords(node)
+    graph.nodes[#graph.nodes + 1] = node
+    graph.byName[node.name] = node
     return node
   end
 
-  for _, l in pairs(taxiStore()) do
-    local name = l.name
-    local node = add({ name = name, kind = "fp", faction = "N", m = l.m, x = l.x, y = l.y, learned = true })
-    if node.cont then learnedCont[node.cont] = true end
+  for _, learned in pairs(getTaxiStore()) do
+    local node = registerNode({
+      name = learned.name,
+      kind = "fp",
+      faction = "N",
+      m = learned.m,
+      x = learned.x,
+      y = learned.y,
+      learned = true,
+    })
+    if node.cont then
+      learnedContinents[node.cont] = true
+    end
   end
 
   for line in FP.TravelData.nodes:gmatch("[^\n]+") do
-    local kind, faction, zone, name, x, y = line:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
-    local m = kind and zoneId[zone:lower()]
-    if m and (faction == "N" or not mine or faction == mine) then
-      local node = { name = name, kind = kind, faction = faction, m = m, x = tonumber(x) / 100, y = tonumber(y) / 100, zone = zone }
-      worldOf(node)
-      -- once you have opened flight masters on a continent, only those are trusted there
-      if not (kind == "fp" and node.cont and learnedCont[node.cont]) then
-        g.nodes[#g.nodes + 1] = node
-        g.byName[name] = node
+    local kind, nodeFaction, zoneName, name, xStr, yStr =
+      line:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
+    local mapId = kind and zoneIdByName[zoneName:lower()]
+    if mapId and (nodeFaction == "N" or not faction or nodeFaction == faction) then
+      local node = {
+        name = name,
+        kind = kind,
+        faction = nodeFaction,
+        m = mapId,
+        x = tonumber(xStr) / 100,
+        y = tonumber(yStr) / 100,
+        zone = zoneName,
+      }
+      populateWorldCoords(node)
+      -- Once flight masters are opened on a continent, trust learned nodes over static approximations.
+      if not (kind == "fp" and node.cont and learnedContinents[node.cont]) then
+        graph.nodes[#graph.nodes + 1] = node
+        graph.byName[name] = node
       end
     end
   end
 
   for line in FP.TravelData.links:gmatch("[^\n]+") do
-    local kind, a, b, secs, faction = line:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
-    local na, nb = g.byName[a or ""], g.byName[b or ""]
-    if na and nb and (faction == "N" or not mine or faction == mine) then
-      secs = tonumber(secs)
-      g.links[na] = g.links[na] or {}
-      g.links[nb] = g.links[nb] or {}
-      table.insert(g.links[na], { to = nb, secs = secs, kind = kind })
-      table.insert(g.links[nb], { to = na, secs = secs, kind = kind })
+    local kind, fromName, toName, secsStr, linkFaction =
+      line:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
+    local fromNode = graph.byName[fromName or ""]
+    local toNode = graph.byName[toName or ""]
+    if fromNode and toNode and (linkFaction == "N" or not faction or linkFaction == faction) then
+      local secs = tonumber(secsStr)
+      graph.links[fromNode] = graph.links[fromNode] or {}
+      graph.links[toNode] = graph.links[toNode] or {}
+      table.insert(graph.links[fromNode], { to = toNode, secs = secs, kind = kind })
+      table.insert(graph.links[toNode], { to = fromNode, secs = secs, kind = kind })
     end
   end
-  return g
-end
 
-local function getGraph()
-  local key = (side() or "?") .. "#" .. learnedCount()
-  if not graph or graphKey ~= key then
-    graph, graphKey = buildGraph(), key
-  end
   return graph
 end
 
--- Distance in yards between two nodes on the same continent, or nil.
-local function yards(a, b)
-  if a.cont and a.cont == b.cont then
-    local dx, dy = a.wx - b.wx, a.wy - b.wy
+local function getTravelGraph()
+  local cacheKey = (getPlayerFaction() or "?") .. "#" .. countLearnedTaxies()
+  if not cachedGraph or cachedGraphKey ~= cacheKey then
+    cachedGraph = buildTravelGraph()
+    cachedGraphKey = cacheKey
+  end
+  return cachedGraph
+end
+
+local function distanceInYards(nodeA, nodeB)
+  if nodeA.cont and nodeA.cont == nodeB.cont then
+    local dx, dy = nodeA.wx - nodeB.wx, nodeA.wy - nodeB.wy
     return math.sqrt(dx * dx + dy * dy)
   end
-  if not a.cont and not b.cont and a.m == b.m then
-    local dx, dy = a.x - b.x, a.y - b.y
-    return math.sqrt(dx * dx + dy * dy) * FALLBACK_YARDS
+  if not nodeA.cont and not nodeB.cont and nodeA.m == nodeB.m then
+    local dx, dy = nodeA.x - nodeB.x, nodeA.y - nodeB.y
+    return math.sqrt(dx * dx + dy * dy) * FALLBACK_ZONE_YARDS
   end
   return nil
 end
 
 -- ---------------------------------------------------------------------------
--- Hearthstone
+-- Hearthstone & teleport shortcuts
 -- ---------------------------------------------------------------------------
--- The node your hearthstone takes you to: the place you picked as bound, else the real bind location.
-local function findBindNode(g, bind)
-  local b = bind:lower()
-  local node
-  for _, n in ipairs(g.nodes) do
-    local nm = n.name:lower()
-    if nm == b or (n.zone and n.zone:lower() == b and n.kind == "fp") or nm:find(b, 1, true) then
-      node = node or n
-      if nm == b then node = n break end
+local function findBindNode(graph, bindName)
+  local lowerBind = bindName:lower()
+  local bestMatch
+  for _, node in ipairs(graph.nodes) do
+    local lowerName = node.name:lower()
+    if lowerName == lowerBind
+      or (node.zone and node.zone:lower() == lowerBind and node.kind == "fp")
+      or lowerName:find(lowerBind, 1, true)
+    then
+      bestMatch = bestMatch or node
+      if lowerName == lowerBind then
+        return node
+      end
     end
   end
-  return node
+  return bestMatch
 end
 
--- The detected bind location (text), for showing in the window.
-function T.BindLocation()
-  return FP.Compat.BindLocation()
+function Travel.BindLocation()
+  return FP.Compat.GetBindLocation()
 end
 
-local function hearthInfo(g)
-  local bind = db().hearthAt or FP.Compat.BindLocation()
-  if not bind then return nil end
-  if FP.Compat.ItemCount(HEARTH_ITEM) < 1 then return nil end
-  local wait = FP.Compat.ItemCooldownLeft(HEARTH_ITEM)
-  if wait > MAX_HEARTH_WAIT then return nil end
-  local node = findBindNode(g, bind)
+local function getHearthInfo(graph)
+  local bindName = getSettings().hearthAt or FP.Compat.GetBindLocation()
+  if not bindName then return nil end
+  if FP.Compat.GetItemCount(HEARTHSTONE_ITEM_ID) < 1 then return nil end
+
+  local cooldownSec = FP.Compat.GetItemCooldownLeft(HEARTHSTONE_ITEM_ID)
+  if cooldownSec > MAX_HEARTH_COOLDOWN_SEC then return nil end
+
+  local node = findBindNode(graph, bindName)
   if not node then return nil end
-  return { node = node, secs = HEARTH_CAST + wait, bind = bind }
+
+  return { node = node, secs = HEARTHSTONE_CAST_SEC + cooldownSec, bind = bindName }
 end
 
--- ---------------------------------------------------------------------------
--- Other instant ways: teleport spells and the like (TravelData.teleports). Each is on when you know the
--- spell, unless you switched it in the window.
--- ---------------------------------------------------------------------------
--- { {key=, label=, spell=, known=, enabled=, dest=, secs=}, ... } for your faction.
-function T.Teleports()
-  local mine = side()
-  local out = {}
-  local saved = db().shortcuts or {}
+function Travel.Teleports()
+  local faction = getPlayerFaction()
+  local savedShortcuts = getSettings().shortcuts or {}
+  local teleports = {}
+
   for line in FP.TravelData.teleports:gmatch("[^\n]+") do
-    local spell, key, label, dest, secs, faction = line:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
-    if key and (faction == "N" or not mine or faction == mine) then
-      local known = FP.Compat.SpellKnown(tonumber(spell))
-      local on = saved[key]
-      if on == nil then on = known end
-      out[#out + 1] = { key = key, label = label, spell = tonumber(spell), known = known, enabled = on, dest = dest, secs = tonumber(secs) }
+    local spellStr, key, label, dest, secsStr, tpFaction =
+      line:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
+    if key and (tpFaction == "N" or not faction or tpFaction == faction) then
+      local spellId = tonumber(spellStr)
+      local isKnown = FP.Compat.IsSpellKnown(spellId)
+      local enabled = savedShortcuts[key]
+      if enabled == nil then enabled = isKnown end
+      teleports[#teleports + 1] = {
+        key = key,
+        label = label,
+        spell = spellId,
+        known = isKnown,
+        enabled = enabled,
+        dest = dest,
+        secs = tonumber(secsStr),
+      }
     end
   end
-  return out
+  return teleports
 end
 
-function T.SetShortcut(key, on)
-  local s = db()
-  s.shortcuts = s.shortcuts or {}
-  s.shortcuts[key] = on
+function Travel.SetShortcut(key, enabled)
+  local settings = getSettings()
+  settings.shortcuts = settings.shortcuts or {}
+  settings.shortcuts[key] = enabled
 end
 
-local function activeTeleports(g, hearth)
-  local list = {}
-  for _, t in ipairs(T.Teleports()) do
-    if t.enabled then
-      local node
-      if t.dest == "@hearth" then node = hearth and hearth.node or nil else node = g.byName[t.dest] end
-      if node then list[#list + 1] = { node = node, secs = t.secs, label = t.label } end
+local function getActiveTeleports(graph, hearthInfo)
+  local active = {}
+  for _, tp in ipairs(Travel.Teleports()) do
+    if tp.enabled then
+      local destNode = (tp.dest == "@hearth") and (hearthInfo and hearthInfo.node or nil) or graph.byName[tp.dest]
+      if destNode then
+        active[#active + 1] = { node = destNode, secs = tp.secs, label = tp.label }
+      end
     end
   end
-  return list
+  return active
 end
 
 -- ---------------------------------------------------------------------------
--- Search
+-- Shortest-path search (Dijkstra)
 -- ---------------------------------------------------------------------------
-local function route(g, start, goal, opts, speed, hearth, teleports)
-  local all = {}
-  for _, n in ipairs(g.nodes) do all[#all + 1] = n end
-  all[#all + 1] = start
-  all[#all + 1] = goal
+local function findShortestRoute(graph, startNode, goalNode, options, speed, hearthInfo, teleports)
+  local allNodes = {}
+  for _, node in ipairs(graph.nodes) do allNodes[#allNodes + 1] = node end
+  allNodes[#allNodes + 1] = startNode
+  allNodes[#allNodes + 1] = goalNode
 
-  -- places you cannot ride out of (Teldrassil is an island): riding only connects nodes of the same island
-  local function island(n)
-    return ISLANDS[(n.zone or g.nameById[n.m] or ""):lower()]
+  local function getIsland(node)
+    return ISLAND_GROUPS[(node.zone or graph.nameById[node.m] or ""):lower()]
   end
 
-  local dist, prev, how, done = {}, {}, {}, {}
-  for _, n in ipairs(all) do dist[n] = math.huge end
-  dist[start] = 0
+  local dist, previous, stepMeta, visited = {}, {}, {}, {}
+  for _, node in ipairs(allNodes) do dist[node] = math.huge end
+  dist[startNode] = 0
 
-  local function relax(u, v, secs, kind, label)
-    local nd = dist[u] + secs
-    if nd < dist[v] then dist[v], prev[v], how[v] = nd, u, { kind = kind, label = label } end
+  local function relaxEdge(fromNode, toNode, costSecs, kind, label)
+    local newDist = dist[fromNode] + costSecs
+    if newDist < dist[toNode] then
+      dist[toNode] = newDist
+      previous[toNode] = fromNode
+      stepMeta[toNode] = { kind = kind, label = label }
+    end
   end
 
   while true do
-    local u, best = nil, math.huge
-    for _, n in ipairs(all) do
-      if not done[n] and dist[n] < best then u, best = n, dist[n] end
+    local current, bestDist = nil, math.huge
+    for _, node in ipairs(allNodes) do
+      if not visited[node] and dist[node] < bestDist then
+        current, bestDist = node, dist[node]
+      end
     end
-    if not u or u == goal then break end
-    done[u] = true
+    if not current or current == goalNode then break end
+    visited[current] = true
 
-    for _, v in ipairs(all) do
-      if v ~= u and v ~= start and not done[v] then
-        local d = yards(u, v)
-        if d then
-          if island(u) == island(v) then relax(u, v, d / speed, "ride") end
-          if opts.fly and u.kind == "fp" and v.kind == "fp" then
-            relax(u, v, TAXI_OVERHEAD + d / TAXI_SPEED, "fly")
+    for _, target in ipairs(allNodes) do
+      if target ~= current and target ~= startNode and not visited[target] then
+        local yards = distanceInYards(current, target)
+        if yards then
+          if getIsland(current) == getIsland(target) then
+            relaxEdge(current, target, yards / speed, "ride")
+          end
+          if options.fly and current.kind == "fp" and target.kind == "fp" then
+            relaxEdge(current, target, TAXI_OVERHEAD_SEC + yards / TAXI_SPEED_YDS_PER_SEC, "fly")
           end
         end
       end
     end
-    for _, l in ipairs(g.links[u] or {}) do
-      if (opts.links or l.kind == "walk") and not done[l.to] then relax(u, l.to, l.secs, l.kind) end
+
+    for _, link in ipairs(graph.links[current] or {}) do
+      if (options.links or link.kind == "walk") and not visited[link.to] then
+        relaxEdge(current, link.to, link.secs, link.kind)
+      end
     end
-    if u == start and opts.hearth and hearth then
-      relax(u, hearth.node, hearth.secs, "hearth", hearth.bind)
+
+    if current == startNode and options.hearth and hearthInfo then
+      relaxEdge(current, hearthInfo.node, hearthInfo.secs, "hearth", hearthInfo.bind)
     end
-    if u == start and opts.teleports then
-      for _, tp in ipairs(teleports) do relax(u, tp.node, tp.secs, "teleport", tp.label) end
+
+    if current == startNode and options.teleports then
+      for _, tp in ipairs(teleports) do
+        relaxEdge(current, tp.node, tp.secs, "teleport", tp.label)
+      end
     end
   end
 
-  if dist[goal] == math.huge then return nil end
-  local steps, n = {}, goal
-  while prev[n] do
-    local h = how[n]
-    table.insert(steps, 1, { kind = h.kind, label = h.label, from = prev[n], to = n, secs = dist[n] - dist[prev[n]] })
-    n = prev[n]
+  if dist[goalNode] == math.huge then return nil end
+
+  local steps = {}
+  local cursor = goalNode
+  while previous[cursor] do
+    local meta = stepMeta[cursor]
+    table.insert(steps, 1, {
+      kind = meta.kind,
+      label = meta.label,
+      from = previous[cursor],
+      to = cursor,
+      secs = dist[cursor] - dist[previous[cursor]],
+    })
+    cursor = previous[cursor]
   end
-  return { total = dist[goal], steps = steps }
+
+  return { total = dist[goalNode], steps = steps }
 end
 
-local function describe(step)
-  local k = step.kind
-  if k == "ride" then return "Go to " .. step.to.name end
-  if k == "fly" then return string.format("Fly from %s to %s", step.from.name, step.to.name) end
-  if k == "hearth" then return string.format("Use your hearthstone (bound at %s)", step.label or step.to.name) end
-  if k == "walk" then return string.format("Walk from %s to %s", step.from.name, step.to.name) end
-  if k == "teleport" then return string.format("Cast %s (arrive at %s)", step.label, step.to.name) end
-  return string.format("Take the %s from %s to %s", k, step.from.name, step.to.name)
+local function describeStep(step)
+  local kind = step.kind
+  if kind == "ride" then return "Go to " .. step.to.name end
+  if kind == "fly" then return string.format("Fly from %s to %s", step.from.name, step.to.name) end
+  if kind == "hearth" then return string.format("Use your hearthstone (bound at %s)", step.label or step.to.name) end
+  if kind == "walk" then return string.format("Walk from %s to %s", step.from.name, step.to.name) end
+  if kind == "teleport" then return string.format("Cast %s (arrive at %s)", step.label, step.to.name) end
+  return string.format("Take the %s from %s to %s", kind, step.from.name, step.to.name)
 end
 
-function T.FormatTime(secs)
-  secs = math.floor(secs + 0.5)
-  if secs < 60 then return secs .. " s" end
-  return string.format("%d min %02d s", math.floor(secs / 60), secs % 60)
+function Travel.FormatTime(seconds)
+  seconds = math.floor(seconds + 0.5)
+  if seconds < 60 then return seconds .. " s" end
+  return string.format("%d min %02d s", math.floor(seconds / 60), seconds % 60)
 end
 
--- dest = { name =, m =, x =, y = }. Returns { best = route, alternatives = { {label=, route=}, ... } } or nil, reason.
-function T.Plan(dest)
-  local V = FP.Vendors
-  local pm, px, py = V.PlayerPosition()
-  if not pm then return nil, "your position is unknown here (instance or loading screen)" end
-  local g = getGraph()
-  local s = db()
-  local speed = T.CurrentSpeed()
-  local start = { name = "your position", kind = "start", m = pm, x = px, y = py }
-  worldOf(start)
-  local goal = { name = dest.name or "destination", kind = "dest", m = dest.m, x = dest.x, y = dest.y }
-  worldOf(goal)
-  local hearth = s.hearth and hearthInfo(g) or nil
-  local teleports = activeTeleports(g, hearth or hearthInfo(g))
+function Travel.Plan(destination)
+  local playerMap, playerX, playerY = FP.Vendors.PlayerPosition()
+  if not playerMap then
+    return nil, "your position is unknown here (instance or loading screen)"
+  end
 
-  local function run(o)
-    local r = route(g, start, goal, o, speed, hearth, teleports)
-    if r then
-      -- very short rides (standing next to the next node) are not worth a step
-      local kept = {}
-      for _, st in ipairs(r.steps) do
-        if st.kind ~= "ride" or st.secs >= 8 then
-          st.text = describe(st)
-          kept[#kept + 1] = st
+  local graph = getTravelGraph()
+  local settings = getSettings()
+  local speed = Travel.CurrentSpeed()
+
+  local startNode = { name = "your position", kind = "start", m = playerMap, x = playerX, y = playerY }
+  populateWorldCoords(startNode)
+
+  local goalNode = { name = destination.name or "destination", kind = "dest", m = destination.m, x = destination.x, y = destination.y }
+  populateWorldCoords(goalNode)
+
+  local hearthInfo = settings.hearth and getHearthInfo(graph) or nil
+  local teleports = getActiveTeleports(graph, hearthInfo or getHearthInfo(graph))
+
+  local function computeRoute(options)
+    local result = findShortestRoute(graph, startNode, goalNode, options, speed, hearthInfo, teleports)
+    if result then
+      local filteredSteps = {}
+      for _, step in ipairs(result.steps) do
+        if step.kind ~= "ride" or step.secs >= MIN_RIDE_STEP_SEC then
+          step.text = describeStep(step)
+          filteredSteps[#filteredSteps + 1] = step
         end
       end
-      r.steps = kept
+      result.steps = filteredSteps
     end
-    return r
+    return result
   end
 
-  local best = run({ fly = true, links = s.links, hearth = s.hearth, teleports = true })
-  if not best then return nil, "no way found: the destination is on another continent with no known link" end
+  local best = computeRoute({ fly = true, links = settings.links, hearth = settings.hearth, teleports = true })
+  if not best then
+    return nil, "no way found: the destination is on another continent with no known link"
+  end
 
-  local used = {}
-  for _, st in ipairs(best.steps) do used[st.kind] = true end
-  local alts = {}
-  local function alt(label, o)
-    local r = run(o)
-    if r and math.abs(r.total - best.total) > 1 then alts[#alts + 1] = { label = label, route = r } end
+  local usedKinds = {}
+  for _, step in ipairs(best.steps) do
+    usedKinds[step.kind] = true
   end
-  if used.hearth then alt("Without the hearthstone", { fly = true, links = s.links, hearth = false, teleports = true }) end
-  if used.teleport then alt("Without teleport spells", { fly = true, links = s.links, hearth = s.hearth, teleports = false }) end
-  if used.boat or used.zeppelin or used.tram then alt("Without boats and zeppelins", { fly = true, links = false, hearth = s.hearth, teleports = true }) end
-  if used.fly then alt("Without flight paths", { fly = false, links = s.links, hearth = s.hearth, teleports = true }) end
-  local ride = run({ fly = false, links = false, hearth = false, teleports = false })
-  if ride and (#best.steps > 1 or (best.steps[1] and best.steps[1].kind ~= "ride")) then
-    alts[#alts + 1] = { label = "On the ground only", route = ride }
+
+  local alternatives = {}
+  local function addAlternative(label, options)
+    local route = computeRoute(options)
+    if route and math.abs(route.total - best.total) > 1 then
+      alternatives[#alternatives + 1] = { label = label, route = route }
+    end
   end
-  return { best = best, alternatives = alts, hearth = hearth ~= nil }
+
+  if usedKinds.hearth then
+    addAlternative("Without the hearthstone", { fly = true, links = settings.links, hearth = false, teleports = true })
+  end
+  if usedKinds.teleport then
+    addAlternative("Without teleport spells", { fly = true, links = settings.links, hearth = settings.hearth, teleports = false })
+  end
+  if usedKinds.boat or usedKinds.zeppelin or usedKinds.tram then
+    addAlternative("Without boats and zeppelins", { fly = true, links = false, hearth = settings.hearth, teleports = true })
+  end
+  if usedKinds.fly then
+    addAlternative("Without flight paths", { fly = false, links = settings.links, hearth = settings.hearth, teleports = true })
+  end
+
+  local groundOnly = computeRoute({ fly = false, links = false, hearth = false, teleports = false })
+  if groundOnly and (#best.steps > 1 or (best.steps[1] and best.steps[1].kind ~= "ride")) then
+    alternatives[#alternatives + 1] = { label = "On the ground only", route = groundOnly }
+  end
+
+  return { best = best, alternatives = alternatives, hearth = hearthInfo ~= nil }
 end
 
 -- ---------------------------------------------------------------------------
--- Destinations
+-- Destination search & formatting
 -- ---------------------------------------------------------------------------
--- Matches for a text: towns, flight points and docks first, then whole zones (their first known town, or the middle).
-function T.Search(text, limit)
-  local q = trim(text):lower()
-  local g = getGraph()
-  local out = {}
+function Travel.Search(text, limit)
+  local query = trim(text):lower()
+  local graph = getTravelGraph()
+  local results, seenNames = {}, {}
   limit = limit or 12
-  local seen = {}
-  if q ~= "" then
-    for _, n in ipairs(g.nodes) do
-      if #out >= limit then break end
-      if n.name:lower():find(q, 1, true) then
-        out[#out + 1] = { name = n.name, m = n.m, x = n.x, y = n.y, detail = n.zone, node = n.name }
-        seen[n.name] = true
+
+  if query ~= "" then
+    for _, node in ipairs(graph.nodes) do
+      if #results >= limit then break end
+      if node.name:lower():find(query, 1, true) then
+        results[#results + 1] = { name = node.name, m = node.m, x = node.x, y = node.y, detail = node.zone, node = node.name }
+        seenNames[node.name] = true
       end
     end
-    for _, z in ipairs(FP.Data.GetZones()) do
-      if #out >= limit then break end
-      if z.name:lower():find(q, 1, true) and not seen[z.name] then
-        local hub
-        for _, n in ipairs(g.nodes) do
-          if n.m == z.id and n.kind == "fp" then hub = n break end
+
+    for _, zone in ipairs(FP.Data.GetZones()) do
+      if #results >= limit then break end
+      if zone.name:lower():find(query, 1, true) and not seenNames[zone.name] then
+        local flightHub
+        for _, node in ipairs(graph.nodes) do
+          if node.m == zone.id and node.kind == "fp" then
+            flightHub = node
+            break
+          end
         end
-        out[#out + 1] = hub and { name = z.name .. " (" .. hub.name .. ")", m = hub.m, x = hub.x, y = hub.y, detail = "zone", node = hub.name }
-          or { name = z.name, m = z.id, x = 0.5, y = 0.5, detail = "middle of the zone" }
+        if flightHub then
+          results[#results + 1] = {
+            name = zone.name .. " (" .. flightHub.name .. ")",
+            m = flightHub.m, x = flightHub.x, y = flightHub.y,
+            detail = "zone", node = flightHub.name,
+          }
+        else
+          results[#results + 1] = {
+            name = zone.name, m = zone.id, x = 0.5, y = 0.5, detail = "middle of the zone",
+          }
+        end
       end
     end
   end
-  return out
+
+  return results
 end
 
-function T.Lines(result)
+function Travel.Lines(result)
   local lines = {}
   local best = result.best
-  lines[#lines + 1] = string.format("|cff40ff40Fastest: about %s|r", T.FormatTime(best.total))
-  if #best.steps == 0 then lines[#lines + 1] = "You are already there." end
-  for i, st in ipairs(best.steps) do
-    lines[#lines + 1] = string.format("%d. %s  |cff9d9d9d(~%s)|r", i, st.text, T.FormatTime(st.secs))
+  lines[#lines + 1] = string.format("|cff40ff40Fastest: about %s|r", Travel.FormatTime(best.total))
+  if #best.steps == 0 then
+    lines[#lines + 1] = "You are already there."
+  end
+  for i, step in ipairs(best.steps) do
+    lines[#lines + 1] = string.format("%d. %s  |cff9d9d9d(~%s)|r", i, step.text, Travel.FormatTime(step.secs))
   end
   if #result.alternatives > 0 then
     lines[#lines + 1] = ""
     lines[#lines + 1] = "|cffffd100Other options|r"
-    for _, a in ipairs(result.alternatives) do
-      lines[#lines + 1] = string.format("%s: about %s", a.label, T.FormatTime(a.route.total))
+    for _, alt in ipairs(result.alternatives) do
+      lines[#lines + 1] = string.format("%s: about %s", alt.label, Travel.FormatTime(alt.route.total))
     end
   end
   return lines

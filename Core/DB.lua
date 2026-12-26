@@ -1,83 +1,112 @@
-local ADDON, FP = ...
+local _, FP = ...
 
--- The one place that touches the saved variable FarmPlannerDB: it creates the table, fills in defaults and runs
--- migrations when the layout of the saved data changes. Everything else calls DB.Get() (or DB.Section()).
+-- Single gateway to the SavedVariables table (FarmPlannerDB).
+-- Handles initialization, default sub-tables, and schema migrations.
 local DB = {}
 FP.DB = DB
 
--- Raise this and add a step to MIGRATIONS whenever saved data changes shape.
-local VERSION = 5
+-- Increment and add a matching entry in MIGRATIONS whenever the saved schema changes.
+local SCHEMA_VERSION = 5
 
-local DEFAULT_TABLES = { "sessions", "favorites", "recent", "filter", "taxi", "route", "travel", "npc", "farmLists" }
+local DEFAULT_TABLES = {
+  "sessions",
+  "favorites",
+  "recent",
+  "filter",
+  "taxi",
+  "route",
+  "travel",
+  "npc",
+  "farmLists",
+}
 
 local MIGRATIONS = {
-  [1] = function(d)
-    -- version 1 is the first versioned layout: nothing to convert
+  [1] = function()
+    -- Version 1 is the initial versioned layout.
   end,
-  [2] = function(d)
-    -- the old shopping list was removed
-    d.needs = nil
+  [2] = function(db)
+    db.needs = nil
   end,
-  [3] = function(d)
-    -- the journey panel was removed
-    d.journeyHud, d.journeyMode = nil, nil
-    if type(d.route) == "table" then d.route.pathMinimap, d.route.pathWorld = nil, nil end
-    if type(d.nav) == "table" then d.nav.guidance, d.nav.plan, d.nav.rideTimes = nil, nil, nil end
-  end,
-  [4] = function(d)
-    -- multi-item shopping list: { [itemId] = targetCount }
-    if type(d.shoppingList) ~= "table" then d.shoppingList = {} end
-  end,
-  [5] = function(d)
-    -- the single shopping list became named farm lists: { { id =, name =, fav =, items = { [itemId] = targetCount } } }
-    if type(d.farmLists) ~= "table" then d.farmLists = {} end
-    if type(d.shoppingList) == "table" and next(d.shoppingList) then
-      d.farmLists[#d.farmLists + 1] = { id = 1, name = "Farm list", items = d.shoppingList }
-      d.activeList = 1
+  [3] = function(db)
+    db.journeyHud, db.journeyMode = nil, nil
+    if type(db.route) == "table" then
+      db.route.pathMinimap, db.route.pathWorld = nil, nil
     end
-    d.shoppingList = nil
+    if type(db.nav) == "table" then
+      db.nav.guidance, db.nav.plan, db.nav.rideTimes = nil, nil, nil
+    end
+  end,
+  [4] = function(db)
+    if type(db.shoppingList) ~= "table" then
+      db.shoppingList = {}
+    end
+  end,
+  [5] = function(db)
+    if type(db.farmLists) ~= "table" then
+      db.farmLists = {}
+    end
+    if type(db.shoppingList) == "table" and next(db.shoppingList) then
+      db.farmLists[#db.farmLists + 1] = {
+        id = 1,
+        name = "Farm list",
+        items = db.shoppingList,
+      }
+      db.activeList = 1
+    end
+    db.shoppingList = nil
   end,
 }
 
-local migrated = false
+local isMigrated = false
 
-local function migrate(d)
-  local from = d.dbVersion or 0
-  for v = from + 1, VERSION do
-    if MIGRATIONS[v] then MIGRATIONS[v](d) end
-  end
-  d.dbVersion = VERSION
-end
-
--- The saved-variable table, ready to use.
-function DB.Get()
-  local d = _G.FarmPlannerDB
-  if type(d) ~= "table" then
-    d = {}
-    _G.FarmPlannerDB = d
-  end
-  if not migrated or d.dbVersion ~= VERSION then
-    for _, name in ipairs(DEFAULT_TABLES) do
-      if type(d[name]) ~= "table" then d[name] = {} end
+local function runMigrations(db)
+  local fromVersion = db.dbVersion or 0
+  for version = fromVersion + 1, SCHEMA_VERSION do
+    if MIGRATIONS[version] then
+      MIGRATIONS[version](db)
     end
-    migrate(d)
-    migrated = true
   end
-  return d
+  db.dbVersion = SCHEMA_VERSION
 end
 
--- A named sub-table with defaults filled in for keys that are still nil, e.g. DB.Section("route", { dots = true }).
-function DB.Section(name, defaults)
-  local d = DB.Get()
-  if type(d[name]) ~= "table" then d[name] = {} end
-  local s = d[name]
-  for k, v in pairs(defaults) do
-    if s[k] == nil then s[k] = v end
+-- Returns the initialized FarmPlannerDB table.
+function DB.Get()
+  local db = _G.FarmPlannerDB
+  if type(db) ~= "table" then
+    db = {}
+    _G.FarmPlannerDB = db
   end
-  return s
+
+  if not isMigrated or db.dbVersion ~= SCHEMA_VERSION then
+    for _, tableName in ipairs(DEFAULT_TABLES) do
+      if type(db[tableName]) ~= "table" then
+        db[tableName] = {}
+      end
+    end
+    runMigrations(db)
+    isMigrated = true
+  end
+
+  return db
 end
 
--- Forget the "already migrated" flag (used when the saved variable is replaced, e.g. in tests).
+-- Returns a named sub-table, populating any nil keys from defaults.
+function DB.Section(sectionName, defaults)
+  local db = DB.Get()
+  if type(db[sectionName]) ~= "table" then
+    db[sectionName] = {}
+  end
+
+  local section = db[sectionName]
+  for key, defaultValue in pairs(defaults) do
+    if section[key] == nil then
+      section[key] = defaultValue
+    end
+  end
+  return section
+end
+
+-- Clears the migration cache (used in tests when swapping FarmPlannerDB).
 function DB.Reset()
-  migrated = false
+  isMigrated = false
 end

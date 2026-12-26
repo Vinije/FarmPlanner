@@ -1,76 +1,103 @@
-local ADDON, FP = ...
+local _, FP = ...
 
--- Tiny cooperative scheduler: heavy searches run as coroutines that give the game back to the
--- renderer every few milliseconds, so opening the window never freezes the client.
-local J = {}
-FP.Jobs = J
+-- Cooperative coroutine scheduler: yields heavy background work every few milliseconds
+-- so opening the UI or warming data caches never freezes the game client.
+local Jobs = {}
+FP.Jobs = Jobs
 
-local BUDGET_MS = 4
-local queue = {}
-local sliceStart = 0
-local inJob = false
+local FRAME_BUDGET_MS = 4
+local jobQueue = {}
+local sliceStartMs = 0
+local isRunningJob = false
 
-local function clock()
-  if debugprofilestop then return debugprofilestop() end
+local function getClockMs()
+  if debugprofilestop then
+    return debugprofilestop()
+  end
   return os.clock() * 1000
 end
 
--- Call inside long loops. Does nothing outside a job, so the same code also runs synchronously.
-function J.Yield()
-  if inJob and clock() - sliceStart > BUDGET_MS then coroutine.yield() end
+-- Call inside long loops. Safe to call outside a job (no-op when synchronous).
+function Jobs.Yield()
+  if isRunningJob and (getClockMs() - sliceStartMs) > FRAME_BUDGET_MS then
+    coroutine.yield()
+  end
 end
 
-function J.Run(fn, label)
-  local job = { co = coroutine.create(fn), cancelled = false, label = label }
-  queue[#queue + 1] = job
+function Jobs.Run(fn, label)
+  local job = {
+    thread = coroutine.create(fn),
+    cancelled = false,
+    label = label,
+  }
+  jobQueue[#jobQueue + 1] = job
   return job
 end
 
--- Number of running jobs and the label of the first one that has one (for a spinner in the UI).
-function J.Count()
-  local n = 0
-  for _, job in ipairs(queue) do
-    if not job.cancelled then n = n + 1 end
+function Jobs.Count()
+  local activeCount = 0
+  for _, job in ipairs(jobQueue) do
+    if not job.cancelled then
+      activeCount = activeCount + 1
+    end
   end
-  return n
+  return activeCount
 end
 
-function J.Label()
-  for _, job in ipairs(queue) do
-    if not job.cancelled and job.label then return job.label end
+function Jobs.Label()
+  for _, job in ipairs(jobQueue) do
+    if not job.cancelled and job.label then
+      return job.label
+    end
+  end
+  return nil
+end
+
+function Jobs.Cancel(job)
+  if job then
+    job.cancelled = true
   end
 end
 
-function J.Cancel(job)
-  if job then job.cancelled = true end
-end
+local function processQueue()
+  local index = 1
+  while index <= #jobQueue do
+    local job = jobQueue[index]
+    local isDone = job.cancelled
 
-local function step()
-  local i = 1
-  while i <= #queue do
-    local job = queue[i]
-    local done = job.cancelled
-    if not done then
-      sliceStart = clock()
-      inJob = true
-      local ok, err = coroutine.resume(job.co)
-      inJob = false
+    if not isDone then
+      sliceStartMs = getClockMs()
+      isRunningJob = true
+      local ok, err = coroutine.resume(job.thread)
+      isRunningJob = false
+
       if not ok then
-        done = true
-        if geterrorhandler then geterrorhandler()(err) else print(err) end
-      elseif coroutine.status(job.co) == "dead" then
-        done = true
+        isDone = true
+        if geterrorhandler then
+          geterrorhandler()(err)
+        else
+          print(err)
+        end
+      elseif coroutine.status(job.thread) == "dead" then
+        isDone = true
       end
     end
-    if done then table.remove(queue, i) else i = i + 1 end
+
+    if isDone then
+      table.remove(jobQueue, index)
+    else
+      index = index + 1
+    end
   end
 end
 
-J.Step = step
+Jobs.Step = processQueue
 
-local driver = CreateFrame and CreateFrame("Frame")
-if driver then
-  driver:SetScript("OnUpdate", function()
-    if #queue > 0 then step() end
+local driverFrame = CreateFrame and CreateFrame("Frame")
+if driverFrame then
+  driverFrame:SetScript("OnUpdate", function()
+    if #jobQueue > 0 then
+      processQueue()
+    end
   end)
 end

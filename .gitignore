@@ -1,3 +1,4 @@
 .vscode/
 *.bak
 tools/preview/out/
+tools/classic-db.sql

@@ -29,6 +29,7 @@ Data\ItemNames.lua
 Data\MarketData.lua
 Data\RecipeData.lua
 Data\SpawnData.lua
+Data\DungeonData.lua
 Data\NpcData.lua
 World\Data.lua
 World\Export.lua
@@ -64,6 +65,7 @@ UI\Settings.lua
 UI\History.lua
 UI\Modes.lua
 UI\Lists.lua
+UI\Anims\BoatAnim.lua
 UI\Window.lua
 
 Core\Main.lua
